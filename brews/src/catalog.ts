@@ -104,6 +104,7 @@ const groups: GroupDefinition[] = [
     packages: [
       brew('alacritty', 'Alacritty', 'Terminal emulator', 'alacritty', 'cask'),
       brew('tmux', 'tmux', 'Terminal multiplexer', 'tmux'),
+      brew('rex-app', 'Rex', 'Terminal multiplexer with persistent sessions', 'rex-app', 'cask'),
       brew('zsh', 'zsh', 'Shell', 'zsh'),
       shell(
         'oh-my-zsh',
