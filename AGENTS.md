@@ -399,27 +399,38 @@ skills, memories, plugins, credentials — is on the volume:
 None of it is version controlled. Read it directly; the Mini is the host, so
 no SSH hop is needed. Back up anything before editing it.
 
-#### Two profiles, two homes
+#### Profiles — separate homes
 
-| | default | hermes-slack |
+| Profile | `HERMES_HOME` | Used by |
 | --- | --- | --- |
-| `HERMES_HOME` | `/opt/data` | `/opt/data/profiles/hermes-slack` |
-| Used by | the `hermes` TUI + cron jobs | the Sad Boyz Slack bot |
-| s6 service | `gateway-default` | `gateway-hermes-slack` |
+| default | `/opt/data` | the `hermes` TUI + cron jobs |
+| hermes-slack | `/opt/data/profiles/hermes-slack` | the Sad Boyz Slack bot |
+| fitness | `/opt/data/profiles/fitness` | Greg's hypertrophy coach (Discord `#hermes-fitness`) |
+| nurse | `/opt/data/profiles/nurse` | baby-care helper for Greg and Cynthia (Discord `#hermes-nurse`); see below |
 
 Each profile has its **own** `config.yaml`, `memories/`, `skills/`, `plugins/`,
-`auth.json` and logs. They share nothing. A fix applied to one is not applied
-to the other, and "Hermes says X in the terminal but Y in Slack" is almost
-always this. Always confirm which profile a report is about.
+`.env` and logs. A fix applied to one is not applied to another, and "Hermes
+says X in the terminal but Y in Slack" is almost always this. Always confirm
+which profile a report is about. Each Discord profile needs its **own** bot
+token; two profiles on one token fight over the bot.
 
-Restart one gateway without touching the other (`s6-svc` is not on `PATH`):
+Every profile's gateway runs inside one multiplexed gateway (s6 service
+`profile-gateways`). Restart one profile without touching the others, then
+confirm it reconnected:
 
 ```sh
-docker exec hermes /command/s6-svc -r /run/service/gateway-hermes-slack
+docker exec -u hermes hermes hermes -p <profile> gateway restart
+rg "profile: <profile>|profile '<profile>'" "<volume>/hermes/logs/agent.log" | tail -3
 ```
 
-Config changes are inert until the relevant gateway restarts. Restarting the
-whole container is rarely necessary and takes both profiles down.
+Look for `✓ discord connected (profile: <profile>)` (or the profile's platform).
+
+**Restart after every `config.yaml` or `.env` edit.** The multiplexer re-scans
+a profile when its files change, and that re-scan can silently leave the
+profile with `0 adapter(s) connected`: the bot looks online in the profile
+list but ignores every message. Seen on `nurse` (2026-11-28) after a one-line
+config edit. Restarting the whole container is rarely necessary and takes
+every profile down.
 
 #### Models — three, deliberately
 
@@ -545,6 +556,45 @@ live (browsers pass the challenge automatically). Don't debug that 403.
 The workflow rules (context gathering, confirm-before-redeploy, no shared
 state between viewers, proactive-offer limits) live in that profile's SOUL.md
 under "Drop apps".
+
+#### Nurse — Baby HQ helper (nurse profile)
+
+Greg and Cynthia share one Discord channel, `#hermes-nurse`, with this
+profile. It logs baby care, answers questions about the
+[Baby HQ](https://app.notion.com/p/426b99230a5d819194e3ec9d45609e75) Notion
+page, and chats about baby care. `group_sessions_per_user: false`, so both
+parents share one conversation; Hermes prefixes each message with the
+sender's Discord name (`greg` or `cynthia`).
+
+The channel is a free-response channel (`DISCORD_FREE_RESPONSE_CHANNELS` in
+the profile's `.env`), so Hermes answers every message there without an
+@mention. Keep it that way: voice memos can't carry a mention, and Discord's
+autocomplete often inserts the bot's *role* (`<@&…>`), which Hermes does not
+count as mentioning the bot. Without it, the bot connects fine and silently
+ignores everything.
+
+`DISCORD_FREE_RESPONSE_AUTO_THREAD=true` makes each new message in the
+channel open a thread, the same as an @mention does elsewhere. Threads are
+also what makes the conversation shared: under the multiplexer the profile's
+own `group_sessions_per_user: false` is not honoured (the channel session
+key still carries the sender's ID), but threads are shared between
+participants by default.
+
+- **One tool, one boundary.** Every Notion read and write goes through
+  `scripts/babyhq.py`. It knows only Baby HQ's seven tables and seven pages,
+  rejects any value that isn't an allowed option, and has no delete command.
+  The Notion key is the shared "Mac Mini Hermes" integration, which can see
+  the rest of the workspace, so the Baby HQ boundary is enforced by the
+  script and `SOUL.md`, not by Notion.
+- **Follow-up questions come from the script.** A missing required field
+  makes it print `MISSING` and exit 2 without writing; Hermes asks for that
+  field. `--partial` writes anyway when nobody answers.
+- **Skills are trimmed on purpose** to the single `baby-hq` skill. Web search,
+  page fetching, image reading, image generation and voice transcription are
+  built-in tools, not skills, so they still work. Don't restore the bundled
+  skills.
+- Baby HQ's own "For agents" toggle holds the same table contract for other
+  agents (Claude). Change the two together.
 
 #### Skills
 
