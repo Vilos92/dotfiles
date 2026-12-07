@@ -27,7 +27,9 @@ The list below is the set `scripts/stow.sh` offers, in the order it prompts:
 - `claude-settings/` - Claude Code `~/.claude/settings.json` for non-work devices
 - `omp/` - Oh My Pi (`omp`) subagents and rules under `~/.omp/agent` (see Agent definitions below)
 - `cursor/` - Cursor permissions
-- `front/` - Work laptop specific configurations (symlinked submodule)
+- `front/` - Work laptop specific configurations (symlinked submodule). Its
+  `coder/` folder is not stowed: it sets up Coder workspaces from the Mac over
+  `coder ssh`. Read `front/coder/README.md` before changing anything there.
 
 **`~/.claude/settings.json` comes from exactly one package.** `claude-settings/` and
 `front/` both provide `.claude/settings.json`, so they are mutually exclusive: stow
