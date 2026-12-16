@@ -8,6 +8,37 @@ fi
 
 stow_dir="$(dirname "$(dirname "$0")")"
 
+ssh_include='Include config.d/*'
+
+# The ssh package supplies one file, ~/.ssh/config.d/greg.conf. ~/.ssh/config
+# stays a local file, because tools write hosts into it and this repo is public.
+#
+# Both folders must exist before stow runs. Without ~/.ssh, stow folds it into
+# a symlink to this repo and private keys land in the checkout. Without
+# ~/.ssh/config.d, the same happens to every other fragment a machine adds.
+prepare_ssh() {
+  mkdir -p ~/.ssh/config.d
+  chmod 700 ~/.ssh
+
+  if [ -f ~/.ssh/config ] && grep -qxF "$ssh_include" ~/.ssh/config; then
+    return
+  fi
+
+  # Include must come first: placed after a Host block, it applies only to
+  # that block's hosts.
+  ssh_config_tmp="$(mktemp)"
+  echo "$ssh_include" > "$ssh_config_tmp"
+  if [ -f ~/.ssh/config ]; then
+    echo >> "$ssh_config_tmp"
+    cat ~/.ssh/config >> "$ssh_config_tmp"
+  fi
+  # Written through, not moved, so an existing file keeps its mode.
+  cat "$ssh_config_tmp" > ~/.ssh/config
+  rm -f "$ssh_config_tmp"
+  chmod go-w ~/.ssh/config
+  echo "Added '$ssh_include' to the top of ~/.ssh/config."
+}
+
 prompt_and_stow() {
   package="$1"
 
@@ -21,6 +52,9 @@ prompt_and_stow() {
       # stow folds all of ~/.omp into a symlink to this repo.
       if [ "$package" = omp ]; then
         mkdir -p ~/.omp/agent
+      fi
+      if [ "$package" = ssh ]; then
+        prepare_ssh
       fi
       stow -d "$stow_dir" -t ~/ "$package" &&
       echo "Successfully stowed $package.";
@@ -43,6 +77,9 @@ prompt_and_stow zsh
 prompt_and_stow nvim
 prompt_and_stow vim
 prompt_and_stow git
+
+# Shared SSH client settings. ~/.ssh/config itself stays local.
+prompt_and_stow ssh
 
 # Dot files related to connecting to remote servers.
 prompt_and_stow remote
