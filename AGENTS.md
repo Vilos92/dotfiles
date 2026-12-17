@@ -334,7 +334,7 @@ See `greg-zone/README.md` and `./docker-services.sh help` for full command refer
 
 **Networking & Infrastructure:**
 
-- **tailscale:** VPN mesh network
+- **tailscale:** VPN mesh network. The three Tailscale services (`tailscale`, `tailscale-exit-node`, `typerion-staging`) are **temporarily pinned to `v1.106`**, the first release with a hybrid post-quantum (ML-KEM-768) WireGuard handshake. Docker Hub's `latest` tag still pointed at 1.104.7 on 2026-12-16, although Tailscale listed 1.106.6 as stable. Return all three to `latest` once that tag reaches 1.106 or newer. A link is post-quantum only when both peers run 1.106 or later, and an older peer falls back to the classical handshake without any warning.
 - **typerion-staging:** Tailscale exit node; Typerion's staging Workers admit only this home's IP
 - **typerion-staging-gate:** Keeps Typerion's staging WAF rule admitting this home's IP as it changes, and posts changes to Discord's infra channel. Runs `infra/src/gate/watch.ts` from a read-only mount of `~/greg_projects/typerion-next`, so that checkout must keep `infra/` (any branch from `main` onward does).
 - **cloudflared:** Cloudflare tunnel for public access
