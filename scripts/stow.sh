@@ -8,7 +8,12 @@ fi
 
 stow_dir="$(dirname "$(dirname "$0")")"
 
-ssh_include='Include config.d/*'
+# ssh keeps the first value it reads for each option. Including the fragment
+# last makes its settings defaults that any host block above can override.
+# `Match all` is required: a bare Include after a Host block would apply only
+# to that block's hosts.
+ssh_include_block='Match all
+  Include config.d/*'
 
 # The ssh package supplies one file, ~/.ssh/config.d/greg.conf. ~/.ssh/config
 # stays a local file, because tools write hosts into it and this repo is public.
@@ -20,23 +25,32 @@ prepare_ssh() {
   mkdir -p ~/.ssh/config.d
   chmod 700 ~/.ssh
 
-  if [ -f ~/.ssh/config ] && grep -qxF "$ssh_include" ~/.ssh/config; then
+  # Git does not record group or other write bits. A checkout made under
+  # umask 002 leaves the fragment group-writable, and ssh refuses to read it.
+  chmod go-w "$stow_dir/ssh/.ssh/config.d/greg.conf"
+
+  # Any spelling of the Include counts, so a hand-written one is not doubled.
+  if [ -f ~/.ssh/config ] &&
+    grep -qiE '^[[:space:]]*include[[:space:]].*config\.d/' ~/.ssh/config; then
     return
   fi
 
-  # Include must come first: placed after a Host block, it applies only to
-  # that block's hosts.
-  ssh_config_tmp="$(mktemp)"
-  echo "$ssh_include" > "$ssh_config_tmp"
-  if [ -f ~/.ssh/config ]; then
-    echo >> "$ssh_config_tmp"
-    cat ~/.ssh/config >> "$ssh_config_tmp"
+  # A symlinked config belongs to another package or tool. Appending would
+  # edit that link's target.
+  if [ -L ~/.ssh/config ]; then
+    echo "Your SSH config is a symlink, so it was left alone."
+    echo "Add these lines to the end of its target:"
+    echo "$ssh_include_block"
+    return
   fi
-  # Written through, not moved, so an existing file keeps its mode.
-  cat "$ssh_config_tmp" > ~/.ssh/config
-  rm -f "$ssh_config_tmp"
+
+  # Appending never truncates, so an interrupted run cannot lose local hosts.
+  if [ -s ~/.ssh/config ]; then
+    echo >> ~/.ssh/config
+  fi
+  echo "$ssh_include_block" >> ~/.ssh/config
   chmod go-w ~/.ssh/config
-  echo "Added '$ssh_include' to the top of ~/.ssh/config."
+  echo "Appended the config.d Include to the end of your SSH config."
 }
 
 prompt_and_stow() {

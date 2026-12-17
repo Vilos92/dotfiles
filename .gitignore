@@ -20,6 +20,8 @@ claude-md/.claude/skills/.trash/
 # The ssh package holds exactly one file. Everything else under it is ignored,
 # so a key or a host list that lands there can never be committed to this
 # public repo.
+ssh/*
+!ssh/.ssh/
 ssh/.ssh/*
 !ssh/.ssh/config.d/
 ssh/.ssh/config.d/*
