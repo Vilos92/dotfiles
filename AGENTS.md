@@ -106,6 +106,7 @@ created these links ran outside that script; they date from June 2026. `.gitigno
 - `gmux/` - Public tmux session switcher (separate repository: https://github.com/Vilos92/gmux)
 - `vocal-samples/` - Source and tests for the `vocal-samples` command (see Binary Commands below)
 - `vocal-clips/` - Source and tests for the `vocal-clips` command (see Binary Commands below)
+- `stitch-clips/` - Source and tests for the `stitch-clips` command (see Binary Commands below)
 
 ### Agent definitions (Claude Code and omp)
 
@@ -197,7 +198,7 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 
 - **mac-mini:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`)
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
-- **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `remux-video`, `vocal-samples`, `vocal-clips`
+- **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
 
 `vocal-samples <audio file> <output dir>` separates a song with `audio-separator`
 and cuts the vocal stem into one WAV per phrase. Its `zsh/` entry is a thin
@@ -220,6 +221,19 @@ and leveled to -20 LUFS with a static gain. Each step has a flag to turn it off.
 The `vocal-clips` skill in `claude-md/.claude/skills/` drives the naming. Same
 `uv` wrapper pattern as `vocal-samples`; needs `uv` and `parakeet-mlx` on `PATH`.
 Tests: `uv run --no-project --with numpy --with soundfile --with scipy --with pyloudnorm --with pytest pytest vocal-clips`.
+
+`stitch-clips -o <out.mp4> <clip>...` joins overlapping video clips, such as
+PlayStation captures, into one video. It takes clips in the order given, finds
+each clip's opening audio inside the earlier clips, and cuts the earlier clip
+where the later one starts. It leaves out a clip whose footage other clips
+already cover. It appends a clip with no overlap after the clips before it and
+reports "NO SEAM". `-n` prints the plan without rendering. Shell globs sort PSN
+filenames (`<random>-<hex>-master_playlist.mp4`) out of order, so list clips
+explicitly. PSN exports have a variable frame rate, so the render resamples to a
+constant rate before trimming. Without that, frame numbers drift from timestamps
+and each seam lands a frame off. Same `uv` wrapper pattern as `vocal-samples`.
+Needs `uv` and `ffmpeg` on `PATH`. Tests:
+`uv run --no-project --with numpy --with scipy --with pytest pytest stitch-clips`.
 
 `gmux` and `attach-tmux-session` are the exception: they live in the public
 `gmux/` submodule rather than a stow package, so `zsh/.zshrc` puts
