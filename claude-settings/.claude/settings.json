@@ -14,7 +14,7 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "opus[1m]",
+  "model": "fable",
   "hooks": {
     "PostToolUse": [
       {
@@ -131,5 +131,6 @@
       "**Org-specific CLIs**: None configured",
       "routine under greg.linscheid/ prefix: local dev commands (`bun run dev`, `bun run dev:tailscale`, `bun run storybook`, `bun run storybook:tailscale`) are routine in this repo, scoped to loopback/tailnet per README"
     ]
-  }
+  },
+  "agentPushNotifEnabled": true
 }
