@@ -18,6 +18,7 @@ The list below is the set `scripts/stow.sh` offers, in the order it prompts:
 - `nvim/` - Neovim editor config
 - `vim/` - Vim editor config
 - `git/` - Git configuration
+- `ssh/` - Shared SSH client settings, as one fragment (see SSH config below)
 - `remote/` - Remote server connection configs
 - `mac-productivity/` - Mac productivity configurations (Alfred)
 - `mac-mini/` - Mac Mini specific configurations
@@ -56,6 +57,38 @@ tmux *session* options from the hook, never in `tmux/.tmux.conf`. `SessionEnd` u
 them once no Claude is left in the session, so tmux without Claude behaves exactly as
 `.tmux.conf` says. If Claude is killed without `SessionEnd` firing, the bar stays until
 that tmux session ends.
+
+**SSH config: the repo supplies a fragment, never `~/.ssh/config`.** The `ssh/`
+package holds one file, stowed to `~/.ssh/config.d/greg.conf`. Each machine's
+`~/.ssh/config` stays a local, unversioned file that ends with `Match all` and
+`Include config.d/*`. This repo is public, and tools such as `coder config-ssh`
+write hosts into `~/.ssh/config`, so a stowed `~/.ssh/config` would put
+hostnames one `git add` from being published. Hosts, usernames and ports go in
+the local file.
+
+- **The fragment holds defaults, so it is included last.** ssh keeps the first
+  value it reads for each option. A host block in the local file therefore
+  overrides the fragment, for example to pin an older key exchange for one
+  device. Keep the `Match all` line: a bare `Include` after a `Host` block
+  applies only to that block's hosts.
+- **Stow `ssh` only through `stow.sh`.** It creates `~/.ssh` and
+  `~/.ssh/config.d` first and appends the `Include`. Without `~/.ssh`, stow
+  folds the directory into a symlink to this repo, and private keys would be
+  written into a public checkout. `.gitignore` ignores everything under `ssh/`
+  except the fragment as a second guard.
+- The fragment prefers hybrid post-quantum key exchange
+  (`mlkem768x25519-sha256`). macOS needs that stated: Apple's
+  `/etc/ssh/crypto/apple.conf` moves `ecdh-sha2-nistp256` ahead of OpenSSH's
+  own post-quantum default. Check what a connection negotiated with
+  `ssh -v <host> 2>&1 | rg 'kex: algorithm'`.
+- Keep the `Match exec` guard around `KexAlgorithms`. OpenSSH older than 9.9
+  does not know those names, and an unknown name fails every connection. The
+  guard asks the first `ssh` on `PATH`, so a machine with two OpenSSH versions
+  can get the wrong answer.
+- `mac-mini/.zshenv/init/ssh-agent.sh` relies on the fragment's
+  `AddKeysToAgent` and `UseKeychain` lines.
+- The fragment sets no `IdentityFile`. Naming one replaces ssh's search of the
+  default key files on every machine that stows the package.
 
 **`agent/` is a fourth `~/.claude` package, and the dangerous one.** It supplies
 `sessions/`, `session-env/`, `backups/`, and `projects/` — live Claude Code state,
