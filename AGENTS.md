@@ -352,13 +352,15 @@ See `greg-zone/README.md` and `./docker-services.sh help` for full command refer
 - **typerion-staging:** Tailscale exit node; Typerion's staging Workers admit only this home's IP
 - **typerion-staging-gate:** Keeps Typerion's staging WAF rule admitting this home's IP as it changes, and posts changes to Discord's infra channel. Runs `infra/src/gate/watch.ts` from a read-only mount of `~/greg_projects/typerion-next`, so that checkout must keep `infra/` (any branch from `main` onward does).
 - **cloudflared:** Cloudflare tunnel for public access
-- **nginx-tailscale:** Reverse proxy for Tailscale network
-- **nginx-cloudflared:** Reverse proxy for Cloudflare tunnel
+- **caddy-tailscale:** Caddy reverse proxy for the Tailscale network (`greg-zone/caddy/Caddyfile.tailscale`)
+- **caddy-cloudflared:** Caddy reverse proxy for the Cloudflare tunnel (`greg-zone/caddy/Caddyfile.cloudflare`). It keeps the network alias `nginx-cloudflared` because the tunnel's ingress rule, set in the Cloudflare dashboard, still targets `http://nginx-cloudflared:80`. Drop the alias only after changing that rule. Kiwix's basic auth users live in the git-ignored `greg-zone/caddy/auth/kiwix-users.caddy` (bcrypt hashes from `caddy hash-password`). Without that file the proxy fails to load its config and every public site goes down.
+
+Both proxies serve plain HTTP: Cloudflare terminates TLS for the public sites, and the tailnet ports are HTTP only. They write JSON access logs to stdout, which promtail's `docker` job ships to Loki unchanged. Query them with `{job="docker", container_name="caddy-cloudflared"} |= "http.log.access" | json`.
 
 **Alerting & Webhooks:**
 
 - **discord-webhook:** Discord webhook multiplexer (port 8083)
-- **services-alert-monitor:** Monitors nginx, copyparty, freshrss, kiwix
+- **services-alert-monitor:** Monitors the Caddy proxies' access logs for copyparty, freshrss, kiwix and woodpecker
 - **infrastructure-alert-monitor:** Monitors loki, prometheus, grafana, etc.
 - **minecraft-alert-monitor:** Monitors minecraft server — **profile-gated; do not start unless Greg explicitly asks**
 
@@ -366,7 +368,7 @@ See `greg-zone/README.md` and `./docker-services.sh help` for full command refer
 
 - **infra-redis:** Redis database for alert monitor state (port 6379)
 - **infra-redis-commander:** Redis management UI (port 8084)
-- **playit:** Minecraft server tunneling — **profile-gated; do not start unless Greg explicitly asks.** Keep `PLAYIT_SECRET_KEY` in `.env` so the tunnel reclaims the same address whenever it does come back. The top-level `playit` *network* is still defined and in use — promtail and nginx-tailscale attach to it — so do not remove it.
+- **playit:** Minecraft server tunneling — **profile-gated; do not start unless Greg explicitly asks.** Keep `PLAYIT_SECRET_KEY` in `.env` so the tunnel reclaims the same address whenever it does come back. The top-level `playit` *network* is still defined and in use — promtail attaches to it — so do not remove it.
 - **minecraft-backup:** Automated Minecraft backups — **profile-gated; do not start unless Greg explicitly asks**
 - **woodpecker-server / woodpecker-agent:** Woodpecker CI (UI Tailscale-only at :9011; one instance serves any GitHub repo via per-repo opt-in in the UI). GitHub login uses a classic OAuth app (callback `http://greg-zone:9011/authorize`); webhooks arrive publicly at https://woodpecker.greglinscheid.com/api/hook through the Cloudflare tunnel (all other paths refused, except a `Disallow: /` robots.txt and a 404 on sitemap.xml — see Crawlers below). Agent runs pipeline steps as containers via the Docker socket — keep repos "untrusted" in Woodpecker unless privileged features are needed. Metrics scraped by Prometheus on internal port 9001. Pipeline step images that need extra tools are built locally on the Mini under `greg-zone/ci/` (e.g. `greg-zone/bun-git`, oven/bun + git) — they exist only in the host Docker daemon, so rebuild them after a `docker system prune -a` (see each Dockerfile).
 
@@ -404,33 +406,35 @@ and neither should any cleanup.
 
 ### Crawlers and robots.txt
 
-Every public vhost in `greg-zone/nginx/nginx-cloudflare.conf` serves a real
+Every public site in `greg-zone/caddy/Caddyfile.cloudflare` serves a real
 `User-agent: *` / `Disallow: /` robots.txt, and woodpecker answers
 `/sitemap.xml` with 404. A served `Disallow: /` is the only signal that makes
 a well-behaved crawler stop and stay stopped, so we always serve one — even on
-vhosts that reject everything else.
+sites that reject everything else.
 
 Why serving beats blocking (RFC 9309): a 4xx robots.txt means "no rules exist,
 crawl freely", and an unreachable robots.txt (a dropped connection, as
-`return 444` produces) means "assume disallowed *for now*, retry later" — so a
+Caddy's `abort` produces) means "assume disallowed *for now*, retry later" — so a
 blocked crawler never concludes anything; it just re-polls every hour or two,
 indefinitely. Serving the `Disallow` is what ends the traffic.
 
-Rules for editing these vhosts:
+Rules for editing these sites:
 
-- Keep `location = /robots.txt` **outside** `location /`. The `if ($is_bot)`
-  bot block runs in the rewrite phase, before a location is chosen, so a
-  server-level `if` would 403 robots.txt too — which is why copyparty's and
-  kiwix's bot checks live inside their `location /` blocks.
-- Keep `auth_basic off;` on kiwix's robots.txt location. A 401 is a 4xx, so
-  gating robots.txt behind basic auth reads as "crawl freely".
-- Never answer robots.txt with 403, 444, or 401.
+- Every site imports the `robots_disallow` snippet, including any new one.
+- Keep `import robots_disallow` **before** `import bot_block`. Each snippet is
+  a `handle` block, and Caddy runs the first `handle` that matches, so the
+  order is what keeps the bot block from answering robots.txt with 403.
+- Keep kiwix's `basic_auth` inside its final catch-all `handle` block. A 401
+  is a 4xx, so gating robots.txt behind basic auth reads as "crawl freely".
+- Never answer robots.txt with 403, 401, or `abort`.
 
 `services_alert_monitor.py` treats `/robots.txt` and `/sitemap.xml` as
 crawler-protocol requests and never fires a new-IP or suspicious-activity
 alert for them, at any status — crawlers rotate IPs, so each visit would
 otherwise page Discord. It also skips new-IP alerts for both edge-reject
-statuses (403 from the bot block, 444 from woodpecker's catch-all). Scanners
+statuses: 403 from the bot block, and 0 from `abort`, which Caddy logs when
+it closes a connection without responding (woodpecker's catch-all and unknown
+hostnames). Scanners
 hitting *other* paths for 4xx/5xx are still caught by the suspicious-activity
 rule.
 
@@ -561,7 +565,7 @@ surfaces the top options with trade-offs and recommends; Greg makes the call.
 `prowlarr_send_to_transmission` then sends the chosen candidate **by infohash
 only** — the plugin looks the magnet up in its own in-process cache from the
 last search, so the model never relays magnet text. It authenticates to
-Transmission RPC at `tailscale:9004/transmission/rpc` (same nginx route
+Transmission RPC at `tailscale:9004/transmission/rpc` (same Caddy route
 Prowlarr's own download client uses at `127.0.0.1:9004`) with user `greg` and
 `TRANSMISSION_PASSWORD` from the container env.
 
@@ -756,7 +760,7 @@ Every current service carries the block; when adding a new service, add it
 before first `up`.
 
 The block only takes effect on container **recreate**, not `restart`. Mind the
-`network_mode: service:*` chains when recreating: `nginx-tailscale` and
+`network_mode: service:*` chains when recreating: `caddy-tailscale` and
 `prowlarr` share the `tailscale` netns, and `transmission` shares
 `tailscale-exit-node`'s. Recreate the provider first, then its dependents, or
 the dependents come back without a network.
