@@ -70,6 +70,9 @@ const uvTool = (
 const milkTeaInstaller =
   "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/Vilos92/MilkTea/releases/latest/download/install.sh";
 
+// Quoted, because the checkout path may hold spaces.
+const ldtkInstaller = `sh '${import.meta.dir}/../scripts/install-ldtk.sh'`;
+
 const groups: GroupDefinition[] = [
   {
     id: 'dotfile-pkgs',
@@ -350,7 +353,13 @@ const groups: GroupDefinition[] = [
       brew('codex', 'Codex', 'Coding agent', 'codex', 'cask'),
       brew('omp', 'Oh My Pi', 'Coding harness', 'can1357/tap/omp'),
       brew('coteditor', 'CotEditor', 'Text editor', 'coteditor', 'cask'),
-      brew('dbeaver-community', 'DBeaver', 'Database manager', 'dbeaver-community', 'cask')
+      brew('dbeaver-community', 'DBeaver', 'Database manager', 'dbeaver-community', 'cask'),
+      // The script always fetches the latest release, so one command installs and updates.
+      managedShell('ldtk', 'LDtk', '2D level editor', ldtkInstaller, ldtkInstaller, {
+        kind: 'github-release-macos-app',
+        repository: 'deepnight/ldtk',
+        path: '$HOME/Applications/LDtk.app'
+      })
     ]
   },
   {
