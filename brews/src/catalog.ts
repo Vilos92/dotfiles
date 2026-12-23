@@ -341,6 +341,12 @@ const groups: GroupDefinition[] = [
       brew('keka', 'Keka', 'Archive manager', 'keka', 'cask'),
       brew('gimp', 'GIMP', 'Image editor', 'gimp', 'cask'),
       brew('blender', 'Blender', '3D creation suite', 'blender', 'cask'),
+      // The script always fetches the latest release, so one command installs and updates.
+      managedShell('ldtk', 'LDtk', '2D level editor', ldtkInstaller, ldtkInstaller, {
+        kind: 'github-release-macos-app',
+        repository: 'deepnight/ldtk',
+        path: '$HOME/Applications/LDtk.app'
+      }),
       brew('gifox', 'Gifox', 'GIF recorder', 'gifox', 'cask')
     ]
   },
@@ -353,13 +359,7 @@ const groups: GroupDefinition[] = [
       brew('codex', 'Codex', 'Coding agent', 'codex', 'cask'),
       brew('omp', 'Oh My Pi', 'Coding harness', 'can1357/tap/omp'),
       brew('coteditor', 'CotEditor', 'Text editor', 'coteditor', 'cask'),
-      brew('dbeaver-community', 'DBeaver', 'Database manager', 'dbeaver-community', 'cask'),
-      // The script always fetches the latest release, so one command installs and updates.
-      managedShell('ldtk', 'LDtk', '2D level editor', ldtkInstaller, ldtkInstaller, {
-        kind: 'github-release-macos-app',
-        repository: 'deepnight/ldtk',
-        path: '$HOME/Applications/LDtk.app'
-      })
+      brew('dbeaver-community', 'DBeaver', 'Database manager', 'dbeaver-community', 'cask')
     ]
   },
   {
