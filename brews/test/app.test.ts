@@ -2,7 +2,7 @@ import {expect, test} from 'bun:test';
 import {createTestRenderer} from '@opentui/core/testing';
 
 import {runApp} from '../src/app.ts';
-import {packageById} from '../src/catalog.ts';
+import {catalog, packageById} from '../src/catalog.ts';
 import type {Inventory} from '../src/types.ts';
 
 const missingInventory = (): Inventory =>
@@ -32,12 +32,14 @@ test('keeps the focused group visible in a short viewport', async () => {
   const app = runApp(missingInventory(), setup.renderer);
   await Promise.resolve();
 
-  for (let index = 0; index < 19; index++) {
+  const lastGroup = catalog.groups.at(-1)!;
+  const pressesToLastGroup = catalog.groups.length - 1;
+  for (let index = 0; index < pressesToLastGroup; index++) {
     await setup.mockInput.pressArrow('down');
   }
   await setup.flush();
 
-  expect(setup.captureCharFrame()).toContain('Offline and gaming');
+  expect(setup.captureCharFrame()).toContain(lastGroup.label);
 
   await setup.mockInput.pressKey('q');
   await expect(app).resolves.toBeNull();

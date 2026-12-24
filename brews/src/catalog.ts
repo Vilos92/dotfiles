@@ -70,6 +70,9 @@ const uvTool = (
 const milkTeaInstaller =
   "curl --proto '=https' --tlsv1.2 -fsSL https://github.com/Vilos92/MilkTea/releases/latest/download/install.sh";
 
+// Quoted, because the checkout path may hold spaces.
+const ldtkInstaller = `sh '${import.meta.dir}/../scripts/install-ldtk.sh'`;
+
 const groups: GroupDefinition[] = [
   {
     id: 'dotfile-pkgs',
@@ -321,8 +324,6 @@ const groups: GroupDefinition[] = [
           path: '$HOME/Applications/MilkTea.app'
         }
       ),
-      brew('audacity', 'Audacity', 'Audio editor', 'audacity', 'cask'),
-      brew('ableton-live-suite', 'Ableton Live Suite', 'Audio workstation', 'ableton-live-suite', 'cask'),
       brew('xld', 'XLD', 'Lossless audio decoder', 'xld', 'cask'),
       brew('musicbrainz-picard', 'MusicBrainz Picard', 'Music tagger', 'musicbrainz-picard', 'cask'),
       brew('ffmpeg', 'FFmpeg', 'Audio and video toolkit', 'ffmpeg'),
@@ -336,9 +337,23 @@ const groups: GroupDefinition[] = [
       uvTool('parakeet-mlx', 'parakeet-mlx', 'Speech-to-text on Apple Silicon', 'parakeet-mlx'),
       brew('handbrake', 'HandBrake', 'Video transcoder', 'handbrake'),
       brew('keka', 'Keka', 'Archive manager', 'keka', 'cask'),
+      brew('gifox', 'Gifox', 'GIF recorder', 'gifox', 'cask')
+    ]
+  },
+  {
+    id: 'creative',
+    label: 'Creative',
+    packages: [
+      brew('ableton-live-suite', 'Ableton Live Suite', 'Audio workstation', 'ableton-live-suite', 'cask'),
+      brew('audacity', 'Audacity', 'Audio editor', 'audacity', 'cask'),
       brew('gimp', 'GIMP', 'Image editor', 'gimp', 'cask'),
       brew('blender', 'Blender', '3D creation suite', 'blender', 'cask'),
-      brew('gifox', 'Gifox', 'GIF recorder', 'gifox', 'cask')
+      // The script always fetches the latest release, so one command installs and updates.
+      managedShell('ldtk', 'LDtk', '2D level editor', ldtkInstaller, ldtkInstaller, {
+        kind: 'github-release-macos-app',
+        repository: 'deepnight/ldtk',
+        path: '$HOME/Applications/LDtk.app'
+      })
     ]
   },
   {
