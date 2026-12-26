@@ -121,8 +121,9 @@ const groups: GroupDefinition[] = [
         'powerlevel10k',
         'Powerlevel10k',
         'Zsh prompt theme',
-        'git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/powerlevel10k"',
-        {kind: 'path', path: '$HOME/powerlevel10k'},
+        // zsh/.zshrc sources the theme from this path.
+        'git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.oh-my-zsh/custom/themes/powerlevel10k"',
+        {kind: 'path', path: '$HOME/.oh-my-zsh/custom/themes/powerlevel10k'},
         ['oh-my-zsh']
       ),
       brew('neofetch', 'Neofetch', 'System information display', 'neofetch')
