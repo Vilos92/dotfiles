@@ -299,6 +299,7 @@ Needs `uv` and `ffmpeg` on `PATH`. Tests:
 - `pacs.sh` - Install packages for Arch Linux systems
 - `stow.sh` - Interactively stow dotfile configurations
 - `gen-agents.sh` - Build subagents for Claude Code and omp from `agents-src/` (`--check` for CI)
+- `mac-server.sh` - Prepare a Mac to accept ssh, mosh and Rex connections, then print the manual steps left
 
 **Code Quality:**
 
