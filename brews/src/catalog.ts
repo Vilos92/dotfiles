@@ -278,8 +278,11 @@ const groups: GroupDefinition[] = [
         'rust-stable',
         'Rust stable toolchain',
         'Stable Rust compiler and Cargo',
-        'PATH="$(brew --prefix rustup)/bin:$PATH" rustup-init -y --default-toolchain stable --no-modify-path',
-        {kind: 'command', command: 'rustc'},
+        // Homebrew's rustup stopped shipping rustup-init. Its keg-only bin also
+        // holds a rustc proxy whether or not a toolchain exists, so probe the
+        // toolchain directory rather than the command.
+        '"$(brew --prefix rustup)/bin/rustup" default stable',
+        {kind: 'path', path: '$HOME/.rustup/toolchains'},
         ['rustup']
       ),
       brew('just', 'just', 'Rust package runner', 'just')
