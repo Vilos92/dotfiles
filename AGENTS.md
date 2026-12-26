@@ -14,6 +14,7 @@ The list below is the set `scripts/stow.sh` offers, in the order it prompts:
 
 - `alacritty/` - Terminal emulator config
 - `tmux/` - Terminal multiplexer config
+- `rex/` - Rex terminal multiplexer key bindings (see Rex below)
 - `zsh/` - Shell configuration and aliases
 - `nvim/` - Neovim editor config
 - `vim/` - Vim editor config
@@ -89,6 +90,17 @@ the local file.
   `AddKeysToAgent` and `UseKeychain` lines.
 - The fragment sets no `IdentityFile`. Naming one replaces ssh's search of the
   default key files on every machine that stows the package.
+
+**Rex: `rex/.config/rex/init.lua` holds only the tmux bindings worth keeping.** They
+split, resize and focus panes, and reload the config. Everything else uses Rex's
+defaults, such as `cmd+k` for the session picker in place of `gmux`.
+
+- **The prefix is `ctrl+g` on every machine.** Rex captures it before the terminal
+  does, so `ctrl+b` would block tmux on the Mac Mini.
+- **Stow `rex` only through `stow.sh`.** It creates `~/.config/rex` first, so stow
+  links the file and not the folder.
+- Rex does not watch the file. After an edit, run `rex config check`, then
+  `rex config reload` or press `ctrl+g` then `r`.
 
 **`agent/` is a fourth `~/.claude` package, and the dangerous one.** It supplies
 `sessions/`, `session-env/`, `backups/`, and `projects/` — live Claude Code state,

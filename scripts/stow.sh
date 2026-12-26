@@ -67,6 +67,11 @@ prompt_and_stow() {
       if [ "$package" = omp ]; then
         mkdir -p ~/.omp/agent
       fi
+      # Without ~/.config/rex, stow folds it into a symlink to this public repo,
+      # and anything written there lands in the checkout.
+      if [ "$package" = rex ]; then
+        mkdir -p ~/.config/rex
+      fi
       if [ "$package" = ssh ]; then
         prepare_ssh
       fi
@@ -87,6 +92,7 @@ fi
 
 prompt_and_stow alacritty
 prompt_and_stow tmux
+prompt_and_stow rex
 prompt_and_stow zsh
 prompt_and_stow nvim
 prompt_and_stow vim
