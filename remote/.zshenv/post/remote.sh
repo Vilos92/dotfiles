@@ -9,3 +9,7 @@ alias mosh-mini='mosh --server=/opt/homebrew/bin/mosh-server greg.linscheid@greg
 # .zshrc (~/.local/bin on PATH), -l for zprofile (docker/homebrew on PATH).
 alias ssh-mini-hermes='ssh -t greg.linscheid@gregs-mac-mini "zsh -ilc hermes"'
 alias mosh-mini-hermes='mosh --server=/opt/homebrew/bin/mosh-server greg.linscheid@gregs-mac-mini -- zsh -ilc hermes'
+
+# Workhorse Mac Mini (must be on tailscale). Same --server reason as the mini.
+alias ssh-workhorse='ssh greg.linscheid@gregs-mini-workhorse'
+alias mosh-workhorse='mosh --server=/opt/homebrew/bin/mosh-server greg.linscheid@gregs-mini-workhorse'

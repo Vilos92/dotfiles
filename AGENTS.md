@@ -285,6 +285,7 @@ Needs `uv` and `ffmpeg` on `PATH`. Tests:
 - `ssh-mini` → SSH to Mac Mini (requires Tailscale)
 - `ssh-mini-hermes` → SSH to Mac Mini and attach the persistent Hermes TUI tmux session (detach with tmux prefix + d; survives disconnects)
 - `mosh-mini` / `mosh-mini-hermes` → mosh variants of the two `ssh-mini` aliases, for when the link is laggy. Requires mosh on both ends
+- `ssh-workhorse` / `mosh-workhorse` → SSH or mosh to the second Mac Mini, Tailscale name `gregs-mini-workhorse` (requires Tailscale)
 
 **Utilities:**
 
