@@ -364,7 +364,7 @@ See `greg-zone/README.md` and `./docker-services.sh help` for full command refer
 
 - **tailscale:** VPN mesh network. The three Tailscale services (`tailscale`, `tailscale-exit-node`, `typerion-staging`) are **temporarily pinned to `v1.106`**, the first release with a hybrid post-quantum (ML-KEM-768) WireGuard handshake. Docker Hub's `latest` tag still pointed at 1.104.7 on 2026-12-16, although Tailscale listed 1.106.6 as stable. Return all three to `latest` once that tag reaches 1.106 or newer. A link is post-quantum only when both peers run 1.106 or later, and an older peer falls back to the classical handshake without any warning.
 - **typerion-staging:** Tailscale exit node; Typerion's staging Workers admit only this home's IP
-- **typerion-staging-gate:** Keeps Typerion's staging WAF rule admitting this home's IP as it changes, and posts changes to Discord's infra channel. Runs `infra/src/gate/watch.ts` from a read-only mount of `~/greg_projects/typerion-next`, so that checkout must keep `infra/` (any branch from `main` onward does).
+- **typerion-staging-gate:** Keeps Typerion's staging WAF rule admitting this home's IP as it changes, and posts changes to Discord's infra channel. Runs `packages/infra/src/gate/watch.ts` from a read-only mount of `~/greg_projects/saturn`, so that checkout must exist and keep `packages/infra/`. Deleting the checkout crash-loops the container on its next start.
 - **cloudflared:** Cloudflare tunnel for public access
 - **caddy-tailscale:** Caddy reverse proxy for the Tailscale network (`greg-zone/caddy/Caddyfile.tailscale`)
 - **caddy-cloudflared:** Caddy reverse proxy for the Cloudflare tunnel (`greg-zone/caddy/Caddyfile.cloudflare`). The tunnel's three ingress rules, set in the Cloudflare dashboard, target `http://caddy-cloudflared:80`, so renaming the container means changing those rules too. Kiwix's basic auth users live in the git-ignored `greg-zone/caddy/auth/kiwix-users.caddy` (bcrypt hashes from `caddy hash-password`). Without that file the proxy fails to load its config and every public site goes down, so `docker-services.sh` refuses `up` and `update` when it is missing. Caddy takes the real client address from `CF-Connecting-IP` only when the peer is `cloudflared`, which has the fixed address `172.19.0.11` on the `cloudflare` network. That address appears in both `docker-compose.yml` and `Caddyfile.cloudflare`, so change the two together.
@@ -688,6 +688,14 @@ never had.
 
 **Prometheus** keeps 200h of metrics (~1GB), enforced by Prometheus itself via
 `--storage.tsdb.retention.time=200h` in its `command:` block.
+
+Retention covers blocks only. The write-ahead log (WAL) is trimmed by each
+two-hour compaction, and one corrupt WAL segment makes that trim fail every time
+while Prometheus stays up and healthy. That grew `prometheus-data` to 26GB between
+2026-11-04 and 2026-12-26. `PrometheusCompactionFailing` in
+`prometheus/container_alerts.yml` now pages on it, and its description carries
+the fix. An unclean stop is the likely cause, and `docker-reload.sh` stops Docker
+with `pkill -9`.
 
 **Loki** keeps 7 days of logs, enforced by the **compactor**, not by the
 setting that looks like it does the enforcing. In `loki/loki.yml`,
