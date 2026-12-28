@@ -344,6 +344,7 @@ See `greg-zone/README.md` and `./docker-services.sh help` for full command refer
 - **kiwix:** Offline content server (port 8473) - https://kiwix.greglinscheid.com
 - **transmission:** Torrent client (port 9091)
 - **prowlarr:** Indexer search (Tailscale :9009)
+- **shelver:** Copies finished downloads into the Plex library for Hermes (no ports; `http://shelver:8080` on the `infrastructure` network only). See Shelver below.
 - **hermes:** Hermes Agent dashboard (Tailscale :9010) — data under GregZone Vault/hermes. Runs two independent profiles (TUI + Slack bot); see Hermes Agent below before changing anything about it.
 - **minecraft:** Minecraft Bedrock server (port 19132/udp) — **profile-gated; do not start unless Greg explicitly asks** (see Minecraft Profile below)
 - **sparkify:** Slack/Spotify bot (no ports — Socket Mode, outbound only). Submodule at `greg-zone/sparkify`; see its `AGENTS.md`, and the `spotify-refresh-token` skill there for rotating `SPOTIFY_REFRESH_TOKEN`. Only ever run one instance, or Slack replies double.
@@ -562,6 +563,7 @@ Only plugins listed in `plugins.enabled` in that profile's `config.yaml` load.
 | `image-quota` | slack | The 10/day `image_generate` cap |
 | `drop-app` | slack | "Drop an app": one-file micro-apps deployed to ephemeral public URLs (see below) |
 | `prowlarr` | default | Release search + Transmission handoff (see below) |
+| `shelver` | default | Files finished downloads into the media library through the Shelver service (see below) |
 
 #### Prowlarr search and Transmission handoff (default profile)
 
@@ -590,6 +592,71 @@ GET) first. Given an HTTP URL as `filename`, Transmission fetches it
 synchronously from the exit-node netns where `tailscale` doesn't resolve, so
 the RPC call stalls to ReadTimeout/504 while small synthetic magnets work —
 that asymmetry burned a whole debugging session before the cause was found.
+
+#### Shelver: filing finished downloads (default profile)
+
+Greg asks Hermes, usually in the chat that started the download, to move a
+finished torrent into his media. Hermes has no mount of the media drive and
+must never get one. It calls **Shelver** (`greg-zone/shelver/`), a small
+Python service that holds the only mounts:
+
+| Mount | Host path | Access |
+| --- | --- | --- |
+| `/downloads` | `GregZone Vault/torrent/complete` on the Wokyis drive | read-only |
+| `/library/movies` | `/Volumes/T7/Vaults/Local Vault/media/movies` | read-write |
+| `/library/shows` | `/Volumes/T7/Vaults/Local Vault/media/shows` | read-write |
+
+Shelver only adds. No code path deletes, renames or replaces anything in the
+library, and a copy never touches the download, so Transmission keeps seeding.
+Keep it that way: a "move" or "cleanup" endpoint would remove the reason the
+service exists. Nothing is automatic either. Shelver acts only when called.
+
+Endpoints: `GET /downloads`, `GET /find?q=`, `GET /library?path=`,
+`POST /copy`, `GET /history`, `GET /health`. Every reply has a `text` field
+written for the model, and a refusal says what to do next. The Hermes plugin
+(`plugins/shelver/` on the hermes volume, four `shelver_*` tools) returns that
+text unchanged, so **change wording and rules in `shelver.py`, where the tests
+are, not in the plugin.** The working order Hermes follows is in the default
+profile's `SOUL.md` under "Shelving finished downloads".
+
+What a copy enforces, each covered by a test in `test_shelver.py`:
+
+- The destination is `movies/Title (Year)`, `shows/Show` or
+  `shows/Show/<season folder>`. It is the folder the files land in, and files
+  keep their release names.
+- A new movie or show folder needs `"create"`. A name that resembles an
+  existing folder is refused until each similar name is listed in
+  `"not_duplicate_of"`. The same title in other punctuation is refused outright.
+- Season folders are named differently per show (`Season 2`, `S02`, a release
+  name), so Shelver reads the season number from the name. It refuses a second
+  folder for a season, an episode sent to the wrong season, and a second
+  release of an episode the show already has.
+- An existing movie folder that holds a video gets no second copy.
+- A download with no video is refused as not media. Samples, `.txt`, `.exe`
+  and similar files stay behind.
+- Files are written under a temporary name and revealed together, so Plex
+  never sees a partial file. A failed copy removes only its own temporary
+  files.
+- An empty library root means the drive is not mounted, and every call is
+  refused.
+
+Things that look like bugs and are not:
+
+- **There is no free-space check.** Docker Desktop reports the internal disk's
+  free space for every bind mount (checked 2026-12-27), so a check would
+  measure the wrong disk.
+- **The three bind mounts use the long form with `create_host_path: false`.**
+  With a drive unplugged the container fails to start. The short form would
+  create the folder on the internal disk and copy into it.
+- **T7 is exFAT.** It has no hard links, which is why this is a copy and the
+  download takes space twice until the torrent is removed. Names compare
+  without case, which is why Shelver demands the exact existing spelling.
+
+Tests: `python3 -m unittest discover -s greg-zone/shelver`. They use temporary
+folders only. After a code change, rebuild and recreate only this service:
+`docker compose build shelver && docker compose up -d --no-deps shelver`.
+The import log is `imports.jsonl` on the `greg-zone_shelver-state` volume, also
+served by `GET /history`.
 
 #### Drop apps — one-file micro-apps (slack profile)
 
@@ -789,8 +856,8 @@ the dependents come back without a network.
 
 ### Service Dependencies
 
-- External drive: `/Volumes/T7/Vaults` (required for copyparty, kiwix) - T7 is now the main data hub
-- Wokyis M.2 SSD: `/Volumes/Wokyis M.2 SSD - Storage/Vaults` (required for copyparty, freshrss, transmission, minecraft, hermes)
+- External drive: `/Volumes/T7/Vaults` (required for copyparty, kiwix, shelver) - T7 is now the main data hub
+- Wokyis M.2 SSD: `/Volumes/Wokyis M.2 SSD - Storage/Vaults` (required for copyparty, freshrss, transmission, minecraft, hermes, shelver)
   - GregZone Vault: Contains freshrss, transmission, minecraft, hermes data
   - Hobby Vault: Contains llm models and music production files
 - Environment variables (in `greg-zone/.env`):
