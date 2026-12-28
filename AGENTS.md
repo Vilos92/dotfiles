@@ -208,9 +208,30 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 
 **Available Commands:**
 
-- **mac-mini:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`)
+- **mac-mini:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`), `hermes-chat` (opens the Hermes TUI in the current terminal with no tmux, for a Rex pane; see below)
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
 - **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
+
+`hermes-chat [-p <profile>] [--resume [<id>]] [hermes flags]` starts a new chat
+by default. `--resume` with no value opens an `fzf` picker of that profile's
+chats, as `claude --resume` does. Hermes itself demands a value there. Every
+other flag goes to `hermes` unchanged. Things to know before changing it:
+
+- **Rex status needs no plugin.** Hermes reports working, blocked and done to
+  the terminal itself (OSC 7501, `app=hermes`), and the report passes through
+  `docker exec -it`. Checked on Hermes 0.23.5 (2026-12-28). Do not mount the
+  `rex` binary or socket into the container to get more. All four profiles
+  share that container, the Slack bot included.
+- **The script sets no Rex tab label.** Hermes puts the chat's title and a
+  status mark in the terminal title, and a tab label hides that title.
+  `rex window rename ""` returns a labeled tab to its automatic name.
+- **The picker reads the last column of `hermes sessions list`** as the session
+  ID, because that command has no JSON output. A layout change upstream breaks
+  the picker and nothing else.
+- Hermes's own picker, `hermes sessions browse`, is not used: it has no "new
+  chat" row.
+- Completion for the flags and profile names is in
+  `mac-mini/.zshenv/post/hermes.sh`. It is a `.sh` file so it loads after `compinit`.
 
 `vocal-samples <audio file> <output dir>` separates a song with `audio-separator`
 and cuts the vocal stem into one WAV per phrase. Its `zsh/` entry is a thin

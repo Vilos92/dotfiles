@@ -1,0 +1,92 @@
+#!/bin/bash
+
+# Open the Hermes TUI in the current terminal, with no tmux around it.
+# Meant for a Rex pane: Rex keeps the pane alive across disconnects, and Hermes
+# reports its status to Rex through the terminal by itself.
+# It sets no Rex tab label on purpose. A label hides the terminal title, and
+# Hermes puts the chat's title and a status mark there.
+#
+#   hermes-chat                  new chat, default profile
+#   hermes-chat -p nurse         new chat, another profile
+#   hermes-chat --resume         pick a past chat with fzf
+#   hermes-chat --resume <id>    resume that chat
+#   hermes-chat -c               continue the most recent chat
+#
+# Every other argument goes to hermes unchanged. `hermes` (same directory)
+# stays the tmux variant for terminals that do not persist.
+
+CONTAINER='hermes'
+DEFAULT_PROFILE='default'
+# Rows of `hermes sessions list` end in a session ID. The header, the rule
+# under it and the "more not shown" line do not.
+SESSION_ROW_PATTERN='^(local-|[0-9]+_[0-9]+_)[0-9a-f]+$'
+PICKER_LIMIT=200
+EXIT_CANCELLED=130
+
+fail() {
+    echo "Error: $1" >&2
+    exit 1
+}
+
+# Print the ID of the chat picked in fzf. Fails when nothing is picked.
+pick_session() {
+    local rows picked
+
+    command -v fzf >/dev/null || fail "fzf is needed to pick a chat. Pass an ID: --resume <id>"
+
+    rows=$(docker exec "$CONTAINER" hermes "${profile_args[@]}" sessions list --limit "$PICKER_LIMIT" 2>/dev/null |
+        awk -v pattern="$SESSION_ROW_PATTERN" '$NF ~ pattern')
+    [ -n "$rows" ] || fail "no chats found in profile '$profile'."
+
+    picked=$(printf '%s\n' "$rows" | fzf --prompt="resume ($profile)> " --no-sort) || return 1
+    printf '%s\n' "$picked" | awk '{ print $NF }'
+}
+
+# Split the arguments: the profile goes before --tui, the rest after. A
+# --resume with no value means "let me pick", as it does for claude.
+profile="$DEFAULT_PROFILE"
+profile_args=()
+hermes_args=()
+pick='no'
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p | --profile)
+            [ $# -ge 2 ] || fail "$1 needs a profile name."
+            profile="$2"
+            profile_args=(-p "$2")
+            shift 2
+            ;;
+        --profile=*)
+            profile="${1#--profile=}"
+            profile_args=(-p "$profile")
+            shift
+            ;;
+        -r | --resume)
+            if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                hermes_args+=(--resume "$2")
+                shift 2
+            else
+                pick='yes'
+                shift
+            fi
+            ;;
+        *)
+            hermes_args+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if ! docker ps --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+    echo "Error: $CONTAINER container is not running." >&2
+    echo "Start it with: docker-services.sh up hermes (in greg-zone/)" >&2
+    exit 1
+fi
+
+if [ "$pick" = 'yes' ]; then
+    session_id=$(pick_session) || exit "$EXIT_CANCELLED"
+    hermes_args+=(--resume "$session_id")
+fi
+
+exec docker exec -it "$CONTAINER" hermes "${profile_args[@]}" --tui "${hermes_args[@]}"
