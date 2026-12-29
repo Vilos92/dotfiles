@@ -107,8 +107,12 @@ prompt_and_stow remote
 # Mac productivity configurations.
 prompt_and_stow mac-productivity
 
-# Mac Mini specific dotfiles.
-prompt_and_stow mac-mini
+# Shared by every Mac Mini reached remotely (greg-zone and workhorse). Not for
+# laptops: it replaces the macOS ssh-agent in every shell.
+prompt_and_stow mini
+
+# greg-zone Mac Mini only: backups, Hermes and the Woodpecker release agent.
+prompt_and_stow mini-greg-zone
 
 # Arch specific dotfiles.
 prompt_and_stow arch

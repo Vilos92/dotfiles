@@ -22,7 +22,8 @@ The list below is the set `scripts/stow.sh` offers, in the order it prompts:
 - `ssh/` - Shared SSH client settings, as one fragment (see SSH config below)
 - `remote/` - Remote server connection configs
 - `mac-productivity/` - Mac productivity configurations (Alfred)
-- `mac-mini/` - Mac Mini specific configurations
+- `mini/` - Shared by every Mac Mini reached remotely (greg-zone and workhorse): the pinned ssh-agent. Not for laptops
+- `mini-greg-zone/` - greg-zone Mac Mini only: backups, Hermes, the Woodpecker release agent
 - `arch/` - Arch Linux specific configurations (sway init)
 - `dex/` - dex task tracker profile and task store
 - `claude-md/` - Claude Code `CLAUDE.md`, `skills/`, `commands/`, `agents/`, `rules/` and `hooks/` under `~/.claude` — **not** settings
@@ -86,8 +87,10 @@ the local file.
   does not know those names, and an unknown name fails every connection. The
   guard asks the first `ssh` on `PATH`, so a machine with two OpenSSH versions
   can get the wrong answer.
-- `mac-mini/.zshenv/init/ssh-agent.sh` relies on the fragment's
-  `AddKeysToAgent` and `UseKeychain` lines.
+- `mini/.zshenv/init/ssh-agent.sh` relies on the fragment's
+  `AddKeysToAgent` and `UseKeychain` lines, so stow `mini` only beside `ssh`.
+  Keep it off laptops: it replaces the macOS ssh-agent, and any other agent, in
+  every shell, and it drops a forwarded agent.
 - The fragment sets no `IdentityFile`. Naming one replaces ssh's search of the
   default key files on every machine that stows the package.
 
@@ -208,7 +211,7 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 
 **Available Commands:**
 
-- **mac-mini:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`), `hermes-chat` (opens the Hermes TUI in the current terminal with no tmux, for a Rex pane; see below)
+- **mini-greg-zone:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`), `hermes-chat` (opens the Hermes TUI in the current terminal with no tmux, for a Rex pane; see below)
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
 - **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
 
@@ -231,7 +234,7 @@ other flag goes to `hermes` unchanged. Things to know before changing it:
 - Hermes's own picker, `hermes sessions browse`, is not used: it has no "new
   chat" row.
 - Completion for the flags and profile names is in
-  `mac-mini/.zshenv/post/hermes.sh`. It is a `.sh` file so it loads after `compinit`.
+  `mini-greg-zone/.zshenv/post/hermes.sh`. It is a `.sh` file so it loads after `compinit`.
 
 `vocal-samples <audio file> <output dir>` separates a song with `audio-separator`
 and cuts the vocal stem into one WAV per phrase. Its `zsh/` entry is a thin
@@ -958,7 +961,8 @@ Most configurations (nvim, tmux, zsh, git) work across all devices.
 
 ### Machine-Specific Configs
 
-- **mac-mini/**: Home Mac Mini specific tools and configs
+- **mini/**: Shared by both Mac Minis reached remotely (greg-zone and workhorse)
+- **mini-greg-zone/**: greg-zone Mac Mini specific tools and configs
 - **front/**: Work laptop specific configurations (private submodule)
 
 ### External Dependencies

@@ -50,7 +50,7 @@ unset _pybin_cache _pybin_added
 
 zshenv_path="$HOME/.zshenv"
 
-# Early hooks from other stow packages (arch, mac-mini). Not core zsh config.
+# Early hooks from other stow packages (arch, mini). Not core zsh config.
 for _file in "$zshenv_path/init"/*.sh(N); do
   [[ -f "$_file" ]] && source "$_file"
 done
