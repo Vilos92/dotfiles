@@ -11,6 +11,23 @@ export GREG_PROJECTS_PATH="$HOME/greg_projects"
 export GREG_DOTFILES_PATH="$GREG_PROJECTS_PATH/dotfiles"
 export ALACRITTY_PATH="$HOME/.config/alacritty"
 
+# Programs that hand text to an editor (git, Claude Code, crontab) read these.
+# Unset, each falls back to its own guess, which may be a GUI app that never opens.
+if (( $+commands[nvim] )); then
+  export EDITOR=nvim
+  export VISUAL=nvim
+fi
+
+# Highlight man pages. `col` strips the overstrike formatting `man` emits, which
+# `bat` would otherwise print as stray characters. `bat` still scrolls with `less`.
+if (( $+commands[bat] )); then
+  export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+fi
+
+# zsh picks vi-style line editing when it starts with "vi" in $EDITOR or $VISUAL,
+# which every tmux pane and nested shell now does. Pin the emacs keys.
+bindkey -e
+
 # gmux is a public submodule rather than a stow package, so its bin joins $PATH
 # directly. Roots are injected by the gmux() wrapper in tmux/.zshenv/post/tmux.sh.
 export PATH="$GREG_DOTFILES_PATH/gmux/bin:$PATH"
