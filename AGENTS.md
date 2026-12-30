@@ -119,7 +119,7 @@ created these links ran outside that script; they date from June 2026. `.gitigno
 - `agents-src/` - Source for the subagents that `scripts/gen-agents.sh` builds (see Agent definitions below)
 - `greg-zone/` - Docker infrastructure and services (separate repository, but this AGENTS.md is responsible for documenting it)
 - `gmux/` - Public tmux session switcher (separate repository: https://github.com/Vilos92/gmux)
-- `gtop/` - Source and tests for the tabbed app that `gtop -f` opens (see Binary Commands below)
+- `gtop/` - Source and tests for the tabbed app that `gtop` opens (see Binary Commands below)
 - `vocal-samples/` - Source and tests for the `vocal-samples` command (see Binary Commands below)
 - `vocal-clips/` - Source and tests for the `vocal-clips` command (see Binary Commands below)
 - `stitch-clips/` - Source and tests for the `stitch-clips` command (see Binary Commands below)
@@ -216,11 +216,12 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
 - **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `gtop`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
 
-`gtop` shows CPU, memory, swap, Docker and the top processes on a Mac. `-f` opens a
-live view that refreshes every 3 seconds, `-i <seconds>` changes that, `-s` forces
-the simple live view, and `-p` prints plain text. Things to know before changing it:
+`gtop` shows CPU, memory, swap, Docker and the top processes on a Mac. In a terminal
+it opens a live view that refreshes every 3 seconds. `-i <seconds>` changes that, `-s`
+forces the simple live view, and `-1` prints one snapshot. Piped, or with `-p` for
+plain text, it always prints one snapshot. Things to know before changing it:
 
-- **There are two live views, and one source of numbers.** `-f` opens the tabbed app
+- **There are two live views, and one source of numbers.** `gtop` opens the tabbed app
   in `gtop/` (Bun, OpenTUI and Effect) when Bun and `gtop/node_modules` are both
   there. Otherwise it draws the simple view itself, so it works on a new Mac. The app
   reads `gtop --json` and never measures anything the script can, so fix a wrong
@@ -245,8 +246,12 @@ the simple live view, and `-p` prints plain text. Things to know before changing
   process name, so `gtop` checks which one has Docker's files open. The Docker
   section shows two different numbers: what the containers use, and what Docker has
   taken from macOS, which is often far more. It reads Docker Desktop's API socket
-  with `curl`, and hides the section when Docker is not installed.
-- **The history graphs are not saved.** They cover only the time `-f` has been open.
+  with `curl`, and hides the section and the app's Docker tab when Docker is not
+  installed.
+- **Test Docker changes on greg-zone too.** It runs an older Docker than the laptops,
+  and its containers have labels the laptops never see. Docker 28 leaves the
+  container ID out of its stats reply, so the script takes the ID from the URL.
+- **The history graphs are not saved.** They cover only the time the live view has been open.
 
 `hermes-chat [-p <profile>] [--resume [<id>]] [hermes flags]` starts a new chat
 by default. `--resume` with no value opens an `fzf` picker of that profile's

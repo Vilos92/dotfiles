@@ -75,6 +75,35 @@ test('a click on a column heading sorts the list', async () => {
   expect(processOrder(frames.after)).toEqual(['busy', 'middle', 'large']);
 });
 
+test('the Docker tab lists containers with their share of memory', async () => {
+  const frames = await run(
+    Effect.gen(function* () {
+      const app = yield* mount(fixture);
+      yield* app.pressKey('4');
+      const byMemory = yield* app.render;
+      const heading = find(byMemory, 'CPU   Container');
+      yield* app.click(heading.x, heading.y);
+      return {byMemory, byCpu: yield* app.render};
+    })
+  );
+  // `web` holds 1.5 of the 2 GB in use, so three quarters of its bar is full.
+  expect(frames.byMemory).toMatch(/1\.5 GB {2}█{12}░{4} {7}- {3}web +Up 3 days \(healthy\)/);
+  expect(find(frames.byMemory, 'web').y).toBeLessThan(find(frames.byMemory, 'small-busy').y);
+  expect(find(frames.byCpu, 'web').y).toBeGreaterThan(find(frames.byCpu, 'small-busy').y);
+});
+
+test('without Docker there is no Docker tab, by click or by key', async () => {
+  const frame = await run(
+    Effect.gen(function* () {
+      const app = yield* mount(`${import.meta.dir}/no-docker-fixture.sh`);
+      yield* app.pressKey('4');
+      return yield* app.render;
+    })
+  );
+  expect(frame).not.toContain('Docker');
+  expect(frame).toContain('Top CPU');
+});
+
 test('says so when the readings stop', async () => {
   const frame = await run(mount('/usr/bin/false').pipe(Effect.flatMap(app => app.render)));
   expect(frame).toContain('No readings.');

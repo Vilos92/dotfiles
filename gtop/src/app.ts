@@ -5,7 +5,7 @@ import {Head, Subscription, UiSchema} from 'effect/ui';
 
 import {bar, graph, type Part, type Run, type Tone} from './chart.ts';
 import {feed} from './feed.ts';
-import {duration, gigabytes, memoryUsed, Sample, size, type Process} from './sample.ts';
+import {duration, gigabytes, memoryUsed, Sample, size, type Container, type Process} from './sample.ts';
 import {
   blend,
   breakdownParts,
@@ -21,8 +21,11 @@ import {
   refreshesPerColumn,
   remember,
   SortKey,
+  sortContainers,
   sortProcesses,
-  tabs
+  tabs,
+  visibleTabs,
+  type Tab
 } from './state.ts';
 
 const LABEL_WIDTH = 10;
@@ -36,6 +39,10 @@ const MAX_GRAPH_HEIGHT = 8;
 const MIN_LIST_HEIGHT = 10;
 /** Rows on the CPU and Memory tabs besides the graph, the cores and the list. */
 const FIXED_ROWS = 11;
+/** Cells for a container's share of memory. */
+const SHARE_WIDTH = 16;
+/** Room for the heading `Container ▾`. */
+const NAME_HEADING_WIDTH = 11;
 const OVERVIEW_LIST_SIZE = 5;
 const GLIDE_FRAMES = 10;
 const GLIDE_FRAME_MS = 30;
@@ -86,9 +93,10 @@ const Model = Schema.Struct({
   from: Levels,
   to: Levels,
   progress: Schema.Number,
-  /** The sort of each process list, by tab. */
+  /** The sort of each tab's list. */
   cpuSort: SortKey,
-  memorySort: SortKey
+  memorySort: SortKey,
+  dockerSort: SortKey
 });
 type Model = typeof Model.Type;
 
@@ -287,46 +295,57 @@ const topList = (h: H, sample: Sample, key: 'cpu' | 'memory') => {
   ];
 };
 
+/** A column heading that sorts its list when clicked. */
+const sortCell = (
+  h: H,
+  sort: SortKey,
+  key: SortKey,
+  title: string,
+  width: number,
+  align: 'left' | 'right'
+) => {
+  const active = key === sort;
+  const text = active ? `${title} ▾` : title;
+  return h.text
+    .style({
+      width,
+      height: 1,
+      wrapMode: 'none',
+      selectable: false,
+      fg: active ? colors.accent : plainText,
+      attributes: active ? TextAttributes.BOLD : TextAttributes.DIM
+    })
+    .on('mousedown', () => Message.PickedSort({key}))
+    .children(align === 'right' ? text.padStart(width) : text);
+};
+
+const sortRow = (h: H) => h.box.style({flexDirection: 'row', height: 1, marginTop: 1, flexShrink: 0});
+
+const list = (h: H) =>
+  h.scrollbox
+    .style({flexGrow: 1, flexShrink: 1, minHeight: 3, scrollY: true, viewportCulling: true})
+    .focused(true);
+
 const sortHeader = (h: H, sort: SortKey, main: 'cpu' | 'memory') => {
-  const cell = (key: SortKey, title: string, width: number, align: 'left' | 'right') => {
-    const active = key === sort;
-    const text = active ? `${title} ▾` : title;
-    return h.text
-      .style({
-        width,
-        height: 1,
-        wrapMode: 'none',
-        selectable: false,
-        fg: active ? colors.accent : plainText,
-        attributes: active ? TextAttributes.BOLD : TextAttributes.DIM
-      })
-      .on('mousedown', () => Message.PickedSort({key}))
-      .children(align === 'right' ? text.padStart(width) : text);
-  };
-  const cpu = (width: number) => cell('cpu', 'CPU', width, 'right');
-  const memory = (width: number) => cell('memory', 'Memory', width, 'right');
-  return h.box
-    .style({flexDirection: 'row', height: 1, marginTop: 1, flexShrink: 0})
-    .children(
-      ...(main === 'cpu' ? [cpu(9), memory(10)] : [memory(9), cpu(10)]),
-      h.box.style({width: 3}),
-      cell('pid', 'PID', 7, 'left'),
-      cell('name', 'Process', 12, 'left')
-    );
+  const cpu = (width: number) => sortCell(h, sort, 'cpu', 'CPU', width, 'right');
+  const memory = (width: number) => sortCell(h, sort, 'memory', 'Memory', width, 'right');
+  return sortRow(h).children(
+    ...(main === 'cpu' ? [cpu(9), memory(10)] : [memory(9), cpu(10)]),
+    h.box.style({width: 3}),
+    sortCell(h, sort, 'pid', 'PID', 7, 'left'),
+    sortCell(h, sort, 'name', 'Process', 12, 'left')
+  );
 };
 
 const processTable = (h: H, sample: Sample, sort: SortKey, main: 'cpu' | 'memory') => [
   sortHeader(h, sort, main),
-  h.scrollbox
-    .style({flexGrow: 1, flexShrink: 1, minHeight: 3, scrollY: true, viewportCulling: true})
-    .focused(true)
-    .children(
-      ...(sample.processes.length === 0
-        ? [line(h, [run('  measuring...', 'dim')])]
-        : sortProcesses(sample.processes, sort).map(process =>
-            processLine(h, process, main, sample.stage === 'final')
-          ))
-    )
+  list(h).children(
+    ...(sample.processes.length === 0
+      ? [line(h, [run('  measuring...', 'dim')])]
+      : sortProcesses(sample.processes, sort).map(process =>
+          processLine(h, process, main, sample.stage === 'final')
+        ))
+  )
 ];
 
 const coresPerRow = (model: Model): number => (model.width >= TWO_COLUMN_WIDTH ? 2 : 1);
@@ -422,9 +441,53 @@ const memoryTab = (h: H, props: Props, model: Model, sample: Sample, levels: Lev
     );
 };
 
+const containerLine = (h: H, container: Container, share: number, nameWidth: number) =>
+  line(h, [
+    run(`  ${size(container.memory).padStart(7)}  `),
+    ...bar([{percent: share, tone: 'docker'}], SHARE_WIDTH),
+    run(`${container.cpu === null ? '-' : `${container.cpu.toFixed(1)}%`}`.padStart(8), 'dim'),
+    run(`   ${container.name.padEnd(nameWidth)}  `),
+    run(container.status, container.status.includes('(unhealthy)') ? 'critical' : 'dim')
+  ]);
+
+const dockerTab = (h: H, _: Props, model: Model, sample: Sample, levels: Levels) => {
+  const {state, containers} = sample.docker;
+  const nameWidth = Math.max(NAME_HEADING_WIDTH, ...containers.map(({name}) => name.length));
+  const sort = model.dockerSort;
+  return h.box
+    .style({flexDirection: 'column', flexGrow: 1})
+    .children(
+      ...dockerSection(h, model, sample, levels),
+      ...(state === 'running'
+        ? [
+            sortRow(h).children(
+              sortCell(h, sort, 'memory', 'Memory', 9, 'right'),
+              h.box.style({width: SHARE_WIDTH + 2}),
+              sortCell(h, sort, 'cpu', 'CPU', 8, 'right'),
+              h.box.style({width: 3}),
+              sortCell(h, sort, 'name', 'Container', nameWidth + 2, 'left'),
+              line(h, [run('Status', 'dim')])
+            ),
+            list(h).children(
+              ...(containers.length === 0
+                ? [line(h, [run('  No containers are running.', 'dim')])]
+                : sortContainers(containers, sort).map(container =>
+                    containerLine(h, container, levels.shares[container.name] ?? 0, nameWidth)
+                  ))
+            )
+          ]
+        : [])
+    );
+};
+
+const screens = {Overview: overview, CPU: cpuTab, Memory: memoryTab, Docker: dockerTab};
+
+/** The open tab, or the first one if Docker's tab has gone. */
+const openTab = (model: Model): Tab => visibleTabs(model.sample)[model.tab] ?? 'Overview';
+
 const tabBar = (h: H, model: Model) =>
   h.box.style({flexDirection: 'row', height: 1, flexShrink: 0}).children(
-    ...tabs.map((name, tab) =>
+    ...visibleTabs(model.sample).map((name, tab) =>
       h.text
         .style({
           height: 1,
@@ -458,7 +521,8 @@ export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, 
     to: emptyLevels,
     progress: 1,
     cpuSort: 'cpu' as const,
-    memorySort: 'memory' as const
+    memorySort: 'memory' as const,
+    dockerSort: 'memory' as const
   }),
   update: {
     Sampled: ($, {sample, cores}) => {
@@ -478,9 +542,17 @@ export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, 
     },
     LostFeed: $ => $.evolve({lostFeed: true}),
     Glided: ($, {progress}) => $.evolve({progress}),
-    PickedTab: ($, {tab}) => $.evolve({tab}),
-    SteppedTab: ($, {step}) => $.evolve({tab: ($.model.tab + step + tabs.length) % tabs.length}),
-    PickedSort: ($, {key}) => $.evolve(tabs[$.model.tab] === 'CPU' ? {cpuSort: key} : {memorySort: key}),
+    PickedTab: ($, {tab}) => (tab < visibleTabs($.model.sample).length ? $.evolve({tab}) : $),
+    SteppedTab: ($, {step}) => {
+      const count = visibleTabs($.model.sample).length;
+      return $.evolve({tab: ($.model.tab + step + count) % count});
+    },
+    PickedSort: ($, {key}) => {
+      const tab = openTab($.model);
+      return $.evolve(
+        tab === 'CPU' ? {cpuSort: key} : tab === 'Docker' ? {dockerSort: key} : {memorySort: key}
+      );
+    },
     Resized: ($, {width, height}) => $.evolve({width, height}),
     RequestedQuit: $ => $.run(OpenTuiCommand.quit())
   },
@@ -522,7 +594,7 @@ export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, 
       );
     }
     const levels = blend(model.from, model.to, model.progress);
-    const draw = [overview, cpuTab, memoryTab][model.tab] ?? overview;
+    const draw = screens[openTab(model)];
     return body.children(
       tabBar(h, model),
       status(h, h.props, model, sample),

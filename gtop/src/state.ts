@@ -1,10 +1,14 @@
 import {Schema} from 'effect';
 
 import {severity, type Part, type Tone} from './chart.ts';
-import {Sample, type Process} from './sample.ts';
+import {Sample, type Container, type Process} from './sample.ts';
 
-export const tabs = ['Overview', 'CPU', 'Memory'] as const;
+export const tabs = ['Overview', 'CPU', 'Memory', 'Docker'] as const;
 export type Tab = (typeof tabs)[number];
+
+/** The Docker tab is last, so hiding it never renumbers the others. */
+export const visibleTabs = (sample: Sample | null): ReadonlyArray<Tab> =>
+  sample === null || sample.docker.state === 'absent' ? tabs.filter(tab => tab !== 'Docker') : tabs;
 
 export const SortKey = Schema.Literals(['cpu', 'memory', 'pid', 'name']);
 export type SortKey = typeof SortKey.Type;
@@ -17,7 +21,9 @@ export const Levels = Schema.Struct({
   compressed: Schema.Number,
   docker: Schema.Number,
   containers: Schema.Number,
-  cores: Schema.Array(Schema.Number)
+  cores: Schema.Array(Schema.Number),
+  /** Each container's share of the memory all containers use, by name. */
+  shares: Schema.Record(Schema.String, Schema.Number)
 });
 export type Levels = typeof Levels.Type;
 
@@ -28,7 +34,8 @@ export const emptyLevels: Levels = {
   compressed: 0,
   docker: 0,
   containers: 0,
-  cores: []
+  cores: [],
+  shares: {}
 };
 
 export const Reading = Schema.Struct({
@@ -56,7 +63,10 @@ export const levelsOf = (sample: Sample, cores: ReadonlyArray<number>): Levels =
     compressed: percent(memory.compressed, memory.total),
     docker: percent(docker.held, memory.total),
     containers: percent(docker.used, docker.limit),
-    cores
+    cores,
+    shares: Object.fromEntries(
+      docker.containers.map(({name, memory: used}) => [name, percent(used, docker.used)])
+    )
   };
 };
 
@@ -77,7 +87,10 @@ export const blend = (from: Levels, to: Levels, progress: number): Levels => {
     compressed: mix(from.compressed, to.compressed),
     docker: mix(from.docker, to.docker),
     containers: mix(from.containers, to.containers),
-    cores: to.cores.map((core, index) => mix(from.cores[index] ?? 0, core))
+    cores: to.cores.map((core, index) => mix(from.cores[index] ?? 0, core)),
+    shares: Object.fromEntries(
+      Object.entries(to.shares).map(([name, share]) => [name, mix(from.shares[name] ?? 0, share)])
+    )
   };
 };
 
@@ -92,7 +105,7 @@ export const cpuParts = (value: number): ReadonlyArray<Part> => [{percent: value
 
 /** Memory in use, with Docker's share split out as in the simple view. */
 export const memoryParts = (
-  levels: Omit<Levels, 'cores' | 'cpu' | 'containers'>,
+  levels: Omit<Levels, 'cores' | 'cpu' | 'containers' | 'shares'>,
   tone: Tone
 ): ReadonlyArray<Part> => {
   const used = levels.app + levels.wired + levels.compressed;
@@ -104,7 +117,9 @@ export const memoryParts = (
 };
 
 /** Memory in use by what macOS is doing with it. */
-export const breakdownParts = (levels: Omit<Levels, 'cores' | 'cpu' | 'containers'>): ReadonlyArray<Part> => [
+export const breakdownParts = (
+  levels: Omit<Levels, 'cores' | 'cpu' | 'containers' | 'shares'>
+): ReadonlyArray<Part> => [
   {percent: levels.app, tone: 'good'},
   {percent: levels.wired, tone: 'wired'},
   {percent: levels.compressed, tone: 'compressed'}
@@ -153,4 +168,17 @@ export const remember = (
 export const sortProcesses = (processes: ReadonlyArray<Process>, key: SortKey): ReadonlyArray<Process> =>
   processes.toSorted((a, b) =>
     key === 'name' ? a.name.localeCompare(b.name) : key === 'pid' ? a.pid - b.pid : b[key] - a[key]
+  );
+
+/** Containers have no process ID to sort by, so that key falls back to memory. */
+export const sortContainers = (
+  containers: ReadonlyArray<Container>,
+  key: SortKey
+): ReadonlyArray<Container> =>
+  containers.toSorted((a, b) =>
+    key === 'name'
+      ? a.name.localeCompare(b.name)
+      : key === 'cpu'
+        ? (b.cpu ?? 0) - (a.cpu ?? 0)
+        : b.memory - a.memory
   );

@@ -9,6 +9,16 @@ export const Process = Schema.Struct({
 });
 export type Process = typeof Process.Type;
 
+export const Container = Schema.Struct({
+  name: Schema.String,
+  /** Docker's own words, such as `Up 3 days (healthy)`. */
+  status: Schema.String,
+  memory: Schema.Number,
+  /** Share of the whole Mac, or null until there are two readings to compare. */
+  cpu: Schema.NullOr(Schema.Number)
+});
+export type Container = typeof Container.Type;
+
 /** One line of `gtop --json`. Memory is in bytes. */
 export const Sample = Schema.Struct({
   /** `starting` has no CPU or processes yet, `partial` no CPU per process. */
@@ -33,7 +43,8 @@ export const Sample = Schema.Struct({
     stopped: Schema.Number,
     used: Schema.Number,
     limit: Schema.Number,
-    held: Schema.Number
+    held: Schema.Number,
+    containers: Schema.Array(Container)
   }),
   processes: Schema.Array(Process)
 });

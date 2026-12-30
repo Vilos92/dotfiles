@@ -21,24 +21,26 @@ Usage: gtop [options]
 
 Show CPU, memory and the busiest processes on this Mac.
 
+In a terminal, gtop stays open and refreshes. It opens the tabbed app when Bun and
+the app's packages are installed, and a simple view otherwise. When its output is
+piped or saved, it prints one snapshot.
+
 Options:
-  -f, --follow            Stay open and refresh. Opens the tabbed app when Bun
-                          and the app's packages are installed, and the simple
-                          view otherwise. Ctrl-C quits.
+  -1, --once              Print one snapshot.
   -s, --simple            Stay open, always in the simple view.
   -i, --interval SECONDS  Refresh every SECONDS (whole number, default $DEFAULT_INTERVAL).
-                          Implies --follow.
-  -p, --plain             No color or icons, ASCII bars. With --follow, print each
-                          refresh below the last instead of redrawing.
+  -f, --follow            Stay open, even with --plain, --json or a pipe.
+  -p, --plain             No color or icons, ASCII bars. Prints one snapshot, or
+                          with --follow each refresh below the last.
   --json                  One JSON object per line, for scripts. The first two
                           are partial. With --follow, keeps going.
   -h, --help              Show this help.
 
 Examples:
-  gtop                  One snapshot
-  gtop -f               Live view
-  gtop -i 1             Live view, faster
-  gtop -p -i 60 >> log  Log a reading every minute
+  gtop                    Live view
+  gtop -i 1               Live view, faster
+  gtop -1                 One snapshot
+  gtop -p -i 60 >> log    Log a reading every minute
 
 Reading the numbers:
   CPU       Share of the whole Mac, for the bar and for each process.
@@ -71,7 +73,7 @@ fail() {
     exit 1
 }
 
-mode='snapshot'
+mode='' # Decided below, unless an option sets it.
 style='pretty'
 view='app'
 interval="$DEFAULT_INTERVAL"
@@ -79,6 +81,7 @@ interval="$DEFAULT_INTERVAL"
 while [ $# -gt 0 ]; do
     case "$1" in
         -f | --follow) mode='follow' ;;
+        -1 | --once) mode='snapshot' ;;
         -s | --simple)
             view='simple'
             mode='follow'
@@ -106,6 +109,10 @@ done
 
 [[ "$interval" =~ ^[1-9][0-9]{0,4}$ ]] || fail "interval must be a whole number of seconds, 1 or more."
 [ "$(uname)" = 'Darwin' ] || fail "gtop only works on macOS."
+
+if [ -z "$mode" ]; then
+    if [ -t 0 ] && [ -t 1 ] && [ "$style" = 'pretty' ]; then mode='follow'; else mode='snapshot'; fi
+fi
 
 # Open the tabbed app if this Mac can run it. It reads its numbers from this
 # script's --json output, so the two views always agree.
@@ -146,19 +153,33 @@ sample() {
 }
 
 # Docker Desktop's API. One curl reads every container over one connection, which
-# is far cheaper than `docker stats`. Prints "info <running> <stopped> <limit>",
-# then "used <bytes>", or nothing when Docker is not running.
+# is far cheaper than `docker stats`. Prints tab-separated lines, or nothing when
+# Docker is not running:
+#   info   <running> <stopped> <limit>
+#   name   <id> <name> <status>
+#   stats  <id> <memory> <CPU time> <time passed on all CPUs> <CPUs>
 docker_socket="$HOME/.docker/run/docker.sock"
 [ -S "$docker_socket" ] || docker_socket='/var/run/docker.sock'
 export DOCKER_SOCKET="$docker_socket"
 # shellcheck disable=SC2016
 export DOCKER_READER='
 ask() { curl -s -m 2 --unix-socket "$DOCKER_SOCKET" "$@"; }
-ask http://docker/info | jq -r "\"info \(.ContainersRunning) \(.ContainersStopped) \(.MemTotal)\"" || exit
-ask http://docker/containers/json |
+ask http://docker/info | jq -r "[\"info\", .ContainersRunning, .ContainersStopped, .MemTotal] | @tsv" || exit
+# printf, because echo in sh turns a \n inside a label into a line break.
+containers=$(ask http://docker/containers/json)
+printf "%s\n" "$containers" | jq -r ".[] | [\"name\", .Id, (.Names[0] // .Id | ltrimstr(\"/\")), .Status] | @tsv"
+printf "%s\n" "$containers" |
     jq -r ".[] | \"url = \\\"http://docker/containers/\(.Id)/stats?stream=false&one-shot=true\\\"\"" |
-    ask -K - 2>/dev/null | # With no containers there are no URLs, and curl complains.
-    jq -rs "map(.memory_stats | (.usage // 0) - (.stats.inactive_file // 0)) | \"used \(add // 0)\""
+    # With no containers there are no URLs, and curl complains.
+    ask -K - -w "{\"url\": \"%{url_effective}\"}" 2>/dev/null |
+    # Docker before 29 leaves the ID out of its reply, so take it from the URL,
+    # which curl writes after each one.
+    jq -nr "foreach inputs as \$next (
+            {}; if \$next.url then {reply: (if .url then null else .reply end), url: \$next.url} else {reply: \$next} end;
+            select(.url and .reply.cpu_stats)
+        ) | (.url | split(\"/\")[4]) as \$id | .reply |
+        [\"stats\", \$id, (.memory_stats | (.usage // 0) - (.stats.inactive_file // 0)),
+        .cpu_stats.cpu_usage.total_usage, .cpu_stats.system_cpu_usage, .cpu_stats.online_cpus] | @tsv"
 '
 docker='absent'
 if command -v jq >/dev/null && { [ -d /Applications/Docker.app ] || [ -S "$docker_socket" ]; }; then
@@ -352,15 +373,27 @@ render() {
 
     # The stages are STARTING (system figures only), PARTIAL (adds overall CPU and
     # process memory) and FINAL (adds CPU per process).
-    function load_docker(stage,    line, field) {
-        docker_running = docker_used = 0; docker_state = "stopped"
+    function load_docker(stage,    line, field, id, passed) {
+        docker_running = docker_used = container_count = 0; docker_state = "stopped"
         while ((ENVIRON["DOCKER_READER"] | getline line) > 0) {
-            split(line, field, " ")
+            split(line, field, "\t")
+            id = field[2]
             if (field[1] == "info" && field[4] > 0) {
                 docker_state = "running"
                 docker_running = field[2]; docker_stopped = field[3]; docker_limit = field[4]
+            } else if (field[1] == "name") {
+                container_name[id] = field[3]; container_status[id] = field[4]
+            } else if (field[1] == "stats") {
+                containers[++container_count] = id
+                container_memory[id] = field[3]
+                docker_used += field[3]
+                # CPU use is the change since the last reading, so the first has none.
+                passed = (id in cpu_clock) ? (field[5] - cpu_clock[id]) / field[6] : 0
+                if (passed > 0) {
+                    container_cpu[id] = 100 * (field[4] - cpu_time[id]) / (passed * cores)
+                }
+                cpu_time[id] = field[4]; cpu_clock[id] = field[5]
             }
-            if (field[1] == "used") { docker_used = field[2] }
         }
         close(ENVIRON["DOCKER_READER"])
         docker_held = (stage > STARTING) ? held_by_docker() : 0
@@ -394,6 +427,16 @@ render() {
             json_string((pid[row] in names) ? names[pid[row]] : command_name[row]), cpu[row] / cores, mem[row])
     }
 
+    function json_containers(    i, id, list) {
+        for (i = 1; i <= container_count; i++) {
+            id = containers[i]
+            list = list sprintf(",{\"name\":%s,\"status\":%s,\"memory\":%.0f,\"cpu\":%s}",
+                json_string(container_name[id]), json_string(container_status[id]), container_memory[id],
+                (id in container_cpu) ? sprintf("%.2f", container_cpu[id]) : "null")
+        }
+        return "[" substr(list, 2) "]"
+    }
+
     # The two lists overlap, so each process is written once and the reader sorts.
     function show_json(stage,    i, processes, listed, averages) {
         for (i = 1; i <= cpu_rows; i++) {
@@ -412,8 +455,9 @@ render() {
         printf ",\"memory\":{\"total\":%.0f,\"app\":%.0f,\"wired\":%.0f,\"compressed\":%.0f,\"swap\":%.0f,\"pressure\":\"%s\"}",
             ram, app, wired, compressed, swap,
             (pressure_level == 1) ? "normal" : (pressure_level == 2) ? "warning" : (pressure_level == 4) ? "critical" : "unknown"
-        printf ",\"docker\":{\"state\":\"%s\",\"running\":%d,\"stopped\":%d,\"used\":%.0f,\"limit\":%.0f,\"held\":%.0f}",
-            (docker == "absent") ? "absent" : docker_state, docker_running, docker_stopped, docker_used, docker_limit, docker_held
+        printf ",\"docker\":{\"state\":\"%s\",\"running\":%d,\"stopped\":%d,\"used\":%.0f,\"limit\":%.0f,\"held\":%.0f,\"containers\":%s}",
+            (docker == "absent") ? "absent" : docker_state, docker_running, docker_stopped, docker_used, docker_limit, docker_held,
+            json_containers()
         printf ",\"processes\":[%s]}\n", substr(processes, 2)
         fflush()
         if (stage == FINAL) { finished = 1 }
