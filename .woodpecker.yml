@@ -1,5 +1,6 @@
 # Validation on the greg-zone Woodpecker instance: repository shell/Python/
-# JavaScript checks plus the Brew TUI's format, lint, typecheck, and tests.
+# JavaScript checks plus the Brew TUI's and gtop app's format, lint, typecheck,
+# and tests.
 #
 # `greg-zone/dotfiles-lint` is oven/bun plus git, shellcheck and ruff, built
 # locally on the CI host from greg-zone/ci/dotfiles-lint/Dockerfile. If every
@@ -86,3 +87,34 @@ steps:
     depends_on: [brews-install]
     commands:
       - cd brews && bun run test
+
+  # The gtop app, checked the same way as the Brew TUI.
+  - name: gtop-install
+    image: oven/bun:1.4.0
+    depends_on: []
+    commands:
+      - cd gtop && bun install --frozen-lockfile
+
+  - name: gtop-format
+    image: oven/bun:1.4.0
+    depends_on: [gtop-install]
+    commands:
+      - cd gtop && bun run format:check
+
+  - name: gtop-lint
+    image: oven/bun:1.4.0
+    depends_on: [gtop-install]
+    commands:
+      - cd gtop && bun run lint
+
+  - name: gtop-typecheck
+    image: oven/bun:1.4.0
+    depends_on: [gtop-install]
+    commands:
+      - cd gtop && bun run typecheck
+
+  - name: gtop-test
+    image: oven/bun:1.4.0
+    depends_on: [gtop-install]
+    commands:
+      - cd gtop && bun run test

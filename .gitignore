@@ -28,4 +28,5 @@ ssh/.ssh/config.d/*
 !ssh/.ssh/config.d/greg.conf
 
 # Brew TUI dependencies
-brews/node_modules/
+brews/node_modules
+gtop/node_modules/

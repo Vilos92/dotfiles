@@ -119,6 +119,7 @@ created these links ran outside that script; they date from June 2026. `.gitigno
 - `agents-src/` - Source for the subagents that `scripts/gen-agents.sh` builds (see Agent definitions below)
 - `greg-zone/` - Docker infrastructure and services (separate repository, but this AGENTS.md is responsible for documenting it)
 - `gmux/` - Public tmux session switcher (separate repository: https://github.com/Vilos92/gmux)
+- `gtop/` - Source and tests for the tabbed app that `gtop -f` opens (see Binary Commands below)
 - `vocal-samples/` - Source and tests for the `vocal-samples` command (see Binary Commands below)
 - `vocal-clips/` - Source and tests for the `vocal-clips` command (see Binary Commands below)
 - `stitch-clips/` - Source and tests for the `stitch-clips` command (see Binary Commands below)
@@ -215,11 +216,22 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
 - **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `gtop`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
 
-`gtop` shows CPU, memory, swap and the top processes on a Mac. `-f` keeps it open
-and refreshes every 3 seconds, `-i <seconds>` changes that, and `-p` prints plain
-text. Things to know before changing it:
+`gtop` shows CPU, memory, swap, Docker and the top processes on a Mac. `-f` opens a
+live view that refreshes every 3 seconds, `-i <seconds>` changes that, `-s` forces
+the simple live view, and `-p` prints plain text. Things to know before changing it:
 
-- **It uses only tools that ship with macOS**, and sets `PATH` to the system
+- **There are two live views, and one source of numbers.** `-f` opens the tabbed app
+  in `gtop/` (Bun, OpenTUI and Effect) when Bun and `gtop/node_modules` are both
+  there. Otherwise it draws the simple view itself, so it works on a new Mac. The app
+  reads `gtop --json` and never measures anything the script can, so fix a wrong
+  number in the script. The one exception is use per core, which only the app shows.
+- **`stow.sh` installs the app's packages** when it stows `zsh` and Bun is present. To
+  do it by hand: `bun install --cwd gtop`.
+- **The Effect and OpenTUI versions are pinned exactly.** `@effect/ui-opentui` is
+  marked experimental, so any release can change its API. Run `bun run typecheck` and
+  `bun run test` in `gtop/` after an upgrade.
+
+- **The script uses only tools that ship with macOS**, and sets `PATH` to the system
   folders. It therefore works over ssh and in cron, and never picks up a Homebrew
   tool that prints a different format.
 - **Process figures come from `top`, not `ps`.** `ps` reports resident memory,

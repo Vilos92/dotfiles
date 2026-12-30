@@ -6,6 +6,7 @@
 # nothing installed. Run `gtop --help` for options and what each number means.
 
 set -uo pipefail
+user_path="$PATH" # Bun is found with this. Everything else uses the PATH below.
 export LC_NUMERIC=C # A comma decimal separator would break the arithmetic.
 # System tools only: cron's PATH lacks sysctl, and Homebrew's versions print other formats.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -21,11 +22,16 @@ Usage: gtop [options]
 Show CPU, memory and the busiest processes on this Mac.
 
 Options:
-  -f, --follow            Stay open and refresh in place. Ctrl-C quits.
+  -f, --follow            Stay open and refresh. Opens the tabbed app when Bun
+                          and the app's packages are installed, and the simple
+                          view otherwise. Ctrl-C quits.
+  -s, --simple            Stay open, always in the simple view.
   -i, --interval SECONDS  Refresh every SECONDS (whole number, default $DEFAULT_INTERVAL).
                           Implies --follow.
   -p, --plain             No color or icons, ASCII bars. With --follow, print each
                           refresh below the last instead of redrawing.
+  --json                  One JSON object per line, for scripts. The first two
+                          are partial. With --follow, keeps going.
   -h, --help              Show this help.
 
 Examples:
@@ -53,6 +59,7 @@ Reading the numbers:
   Process memory includes compressed and swapped memory, so it can add up to
   more than the memory in use.
 
+To install the app's packages: bun install --cwd <dotfiles>/gtop
 Color and icons turn off when output is piped. NO_COLOR turns off color only.
 Icons need a Nerd Font in your terminal.
 HELP
@@ -66,11 +73,16 @@ fail() {
 
 mode='snapshot'
 style='pretty'
+view='app'
 interval="$DEFAULT_INTERVAL"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -f | --follow) mode='follow' ;;
+        -s | --simple)
+            view='simple'
+            mode='follow'
+            ;;
         -i | --interval)
             [ $# -ge 2 ] || fail "$1 needs a number of seconds."
             interval="$2"
@@ -82,6 +94,7 @@ while [ $# -gt 0 ]; do
             mode='follow'
             ;;
         -p | --plain) style='plain' ;;
+        --json) style='json' ;;
         -h | --help)
             usage
             exit 0
@@ -94,11 +107,28 @@ done
 [[ "$interval" =~ ^[1-9][0-9]{0,4}$ ]] || fail "interval must be a whole number of seconds, 1 or more."
 [ "$(uname)" = 'Darwin' ] || fail "gtop only works on macOS."
 
+# Open the tabbed app if this Mac can run it. It reads its numbers from this
+# script's --json output, so the two views always agree.
+open_app() {
+    local app bun
+    app="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../gtop"
+    [ -d "$app/node_modules" ] || return
+    bun=$(PATH="$user_path:/opt/homebrew/bin:$HOME/.bun/bin" command -v bun) || return
+    cd "$app" || return # Bun reads settings from the current folder.
+    GTOP_SCRIPT="$app/../zsh/.local/bin/gtop" GTOP_INTERVAL="$interval" exec "$bun" src/main.ts
+}
+if [ "$mode" = 'follow' ] && [ "$view" = 'app' ] && [ "$style" = 'pretty' ] &&
+    [ -t 0 ] && [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    open_app
+fi
+
 # How frames reach the screen: 'append' prints finished ones only, 'fill-in' prints
-# one frame early and completes it in place, 'redraw' owns the whole screen.
+# one frame early and completes it in place, 'redraw' owns the whole screen. 'json' prints every
+# frame as data.
 color='off'
 icons='off'
 screen='append'
+[ "$style" = 'json' ] && screen='json'
 if [ -t 1 ] && [ "$style" = 'pretty' ]; then
     icons='on'
     [ -n "${NO_COLOR:-}" ] || color='on'
@@ -142,7 +172,7 @@ render() {
         -v page="$(sysctl -n hw.pagesize)" '
     BEGIN {
         STARTING = 0; PARTIAL = 1; FINAL = 2
-        LIST_SIZE = 5; CHART_WIDTH = 32; MEMORY_STEP_SECONDS = 60
+        LIST_SIZE = (screen == "json") ? 50 : 5; CHART_WIDTH = 32; MEMORY_STEP_SECONDS = 60
         refreshes_per_column = int(MEMORY_STEP_SECONDS / interval + 0.5)
         if (refreshes_per_column < 1) { refreshes_per_column = 1 }
         LEVEL_COUNT = split("▁ ▂ ▃ ▄ ▅ ▆ ▇ █", levels, " ")
@@ -353,6 +383,42 @@ render() {
         return held
     }
 
+    function json_string(text) {
+        gsub(/["\\]/, "\\\\&", text)
+        gsub(/[[:cntrl:]]/, " ", text)
+        return "\"" text "\""
+    }
+
+    function json_process(row) {
+        return sprintf("{\"pid\":%d,\"name\":%s,\"cpu\":%.2f,\"memory\":%.0f}", pid[row],
+            json_string((pid[row] in names) ? names[pid[row]] : command_name[row]), cpu[row] / cores, mem[row])
+    }
+
+    # The two lists overlap, so each process is written once and the reader sorts.
+    function show_json(stage,    i, processes, listed, averages) {
+        for (i = 1; i <= cpu_rows; i++) {
+            listed[by_cpu[i]] = 1
+            processes = processes "," json_process(by_cpu[i])
+        }
+        for (i = 1; i <= mem_rows; i++) {
+            if (!(by_mem[i] in listed)) { processes = processes "," json_process(by_mem[i]) }
+        }
+        averages = load
+        gsub(/ +/, ",", averages)
+        printf "{\"stage\":\"%s\",\"host\":%s,\"uptime\":%s,\"clock\":\"%s\",\"cores\":%d,\"load\":[%s]",
+            (stage == STARTING) ? "starting" : (stage == PARTIAL) ? "partial" : "final",
+            json_string(host), json_string(uptime), clock, cores, averages
+        printf ",\"cpu\":{\"user\":%.2f,\"system\":%.2f}", cpu_user, cpu_system
+        printf ",\"memory\":{\"total\":%.0f,\"app\":%.0f,\"wired\":%.0f,\"compressed\":%.0f,\"swap\":%.0f,\"pressure\":\"%s\"}",
+            ram, app, wired, compressed, swap,
+            (pressure_level == 1) ? "normal" : (pressure_level == 2) ? "warning" : (pressure_level == 4) ? "critical" : "unknown"
+        printf ",\"docker\":{\"state\":\"%s\",\"running\":%d,\"stopped\":%d,\"used\":%.0f,\"limit\":%.0f,\"held\":%.0f}",
+            (docker == "absent") ? "absent" : docker_state, docker_running, docker_stopped, docker_used, docker_limit, docker_held
+        printf ",\"processes\":[%s]}\n", substr(processes, 2)
+        fflush()
+        if (stage == FINAL) { finished = 1 }
+    }
+
     function show_docker(stage, waiting,    percent) {
         if (docker_state != "running") { heading("Docker", "not running"); return }
         heading("Docker", docker_running " running, " docker_stopped " stopped")
@@ -372,6 +438,7 @@ render() {
         if (docker != "absent") { load_docker(stage) }
         if (stage > STARTING) { load_names() }
         if (docker_held) { names[docker_pid] = "Docker (virtual machine)" }
+        if (screen == "json") { show_json(stage); return }
         line_count = 0
 
         status = "up " uptime

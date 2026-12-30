@@ -77,6 +77,10 @@ prompt_and_stow() {
       fi
       stow -d "$stow_dir" -t ~/ "$package" &&
       echo "Successfully stowed $package.";
+      # gtop's tabbed app needs these. Without Bun, gtop uses its simple view.
+      if [ "$package" = zsh ] && command -v bun > /dev/null 2>&1; then
+        bun install --cwd "$stow_dir/gtop" --frozen-lockfile
+      fi
       ;;
     * )
       echo "Skipped stowing $package.";
