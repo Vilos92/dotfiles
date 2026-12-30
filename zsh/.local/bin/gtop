@@ -1,0 +1,493 @@
+#!/bin/bash
+#
+# gtop: CPU, memory and top processes for this Mac, at a glance.
+#
+# Uses only tools that ship with macOS, so it also works over ssh on a Mac with
+# nothing installed. Run `gtop --help` for options and what each number means.
+
+set -uo pipefail
+export LC_NUMERIC=C # A comma decimal separator would break the arithmetic.
+# System tools only: cron's PATH lacks sysctl, and Homebrew's versions print other formats.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+readonly DEFAULT_INTERVAL=3
+readonly SNAPSHOT_INTERVAL=1
+readonly TOP_COLUMNS='pid,cpu,mem,command'
+
+usage() {
+    cat <<HELP
+Usage: gtop [options]
+
+Show CPU, memory and the busiest processes on this Mac.
+
+Options:
+  -f, --follow            Stay open and refresh in place. Ctrl-C quits.
+  -i, --interval SECONDS  Refresh every SECONDS (whole number, default $DEFAULT_INTERVAL).
+                          Implies --follow.
+  -p, --plain             No color or icons, ASCII bars. With --follow, print each
+                          refresh below the last instead of redrawing.
+  -h, --help              Show this help.
+
+Examples:
+  gtop                  One snapshot
+  gtop -f               Live view
+  gtop -i 1             Live view, faster
+  gtop -p -i 60 >> log  Log a reading every minute
+
+Reading the numbers:
+  CPU       Share of the whole Mac, for the bar and for each process.
+            100% means every core is busy.
+  History   Live view only, newest on the right. CPU has one column per refresh.
+            Memory has about one per minute, colored by the worst pressure in it.
+  Load      Average number of threads running or waiting to run over 1, 5 and
+            15 minutes. Compare it with the core count.
+  Memory    App + wired + compressed. Leaves out file cache, which macOS gives
+            back when it needs to.
+  Pressure  macOS's own verdict, and what colors the memory bar. High use with
+            normal pressure is fine.
+  Swap      Memory moved to disk. macOS grows it on demand, so there is no limit
+            to compare it with.
+  Docker    Used is what containers use, out of the most Docker may take.
+            Held is what Docker has taken from macOS so far. It grows as needed,
+            tends not to shrink, and can go slightly over the limit.
+  Process memory includes compressed and swapped memory, so it can add up to
+  more than the memory in use.
+
+Color and icons turn off when output is piped. NO_COLOR turns off color only.
+Icons need a Nerd Font in your terminal.
+HELP
+}
+
+fail() {
+    echo "Error: $1" >&2
+    echo "Run 'gtop --help' for usage." >&2
+    exit 1
+}
+
+mode='snapshot'
+style='pretty'
+interval="$DEFAULT_INTERVAL"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -f | --follow) mode='follow' ;;
+        -i | --interval)
+            [ $# -ge 2 ] || fail "$1 needs a number of seconds."
+            interval="$2"
+            mode='follow'
+            shift
+            ;;
+        --interval=*)
+            interval="${1#--interval=}"
+            mode='follow'
+            ;;
+        -p | --plain) style='plain' ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *) fail "unknown argument '$1'." ;;
+    esac
+    shift
+done
+
+[[ "$interval" =~ ^[1-9][0-9]{0,4}$ ]] || fail "interval must be a whole number of seconds, 1 or more."
+[ "$(uname)" = 'Darwin' ] || fail "gtop only works on macOS."
+
+# How frames reach the screen: 'append' prints finished ones only, 'fill-in' prints
+# one frame early and completes it in place, 'redraw' owns the whole screen.
+color='off'
+icons='off'
+screen='append'
+if [ -t 1 ] && [ "$style" = 'pretty' ]; then
+    icons='on'
+    [ -n "${NO_COLOR:-}" ] || color='on'
+    if [ "$mode" = 'follow' ]; then screen='redraw'; else screen='fill-in'; fi
+fi
+
+# top measures per-process CPU between two samples, so the first sample of each
+# run is unusable. Follow mode starts with a short run, so that a long interval
+# does not delay the first reading.
+sample() {
+    top -l 2 -s "$SNAPSHOT_INTERVAL" -stats "$TOP_COLUMNS"
+    if [ "$mode" = 'follow' ]; then
+        top -l 0 -s "$interval" -stats "$TOP_COLUMNS"
+    fi
+}
+
+# Docker Desktop's API. One curl reads every container over one connection, which
+# is far cheaper than `docker stats`. Prints "info <running> <stopped> <limit>",
+# then "used <bytes>", or nothing when Docker is not running.
+docker_socket="$HOME/.docker/run/docker.sock"
+[ -S "$docker_socket" ] || docker_socket='/var/run/docker.sock'
+export DOCKER_SOCKET="$docker_socket"
+# shellcheck disable=SC2016
+export DOCKER_READER='
+ask() { curl -s -m 2 --unix-socket "$DOCKER_SOCKET" "$@"; }
+ask http://docker/info | jq -r "\"info \(.ContainersRunning) \(.ContainersStopped) \(.MemTotal)\"" || exit
+ask http://docker/containers/json |
+    jq -r ".[] | \"url = \\\"http://docker/containers/\(.Id)/stats?stream=false&one-shot=true\\\"\"" |
+    ask -K - 2>/dev/null | # With no containers there are no URLs, and curl complains.
+    jq -rs "map(.memory_stats | (.usage // 0) - (.stats.inactive_file // 0)) | \"used \(add // 0)\""
+'
+docker='absent'
+if command -v jq >/dev/null && { [ -d /Applications/Docker.app ] || [ -S "$docker_socket" ]; }; then
+    docker='installed'
+fi
+
+render() {
+    awk -v docker="$docker" -v mode="$mode" -v style="$style" -v color="$color" -v icons="$icons" -v screen="$screen" \
+        -v interval="$interval" -v host="$(hostname -s)" \
+        -v cores="$(sysctl -n hw.ncpu)" -v ram="$(sysctl -n hw.memsize)" \
+        -v page="$(sysctl -n hw.pagesize)" '
+    BEGIN {
+        STARTING = 0; PARTIAL = 1; FINAL = 2
+        LIST_SIZE = 5; CHART_WIDTH = 32; MEMORY_STEP_SECONDS = 60
+        refreshes_per_column = int(MEMORY_STEP_SECONDS / interval + 0.5)
+        if (refreshes_per_column < 1) { refreshes_per_column = 1 }
+        LEVEL_COUNT = split("▁ ▂ ▃ ▄ ▅ ▆ ▇ █", levels, " ")
+        WARN_PERCENT = 70; CRITICAL_PERCENT = 90
+        GB = 1073741824
+        unit["B"] = 1; unit["K"] = 1024; unit["M"] = 1024 ^ 2; unit["G"] = GB; unit["T"] = 1024 ^ 4
+        full = (style == "plain") ? "#" : "█"
+        empty = (style == "plain") ? "-" : "░"
+        docker_full = (style == "plain") ? "D" : (color == "on") ? "█" : "▓"
+        # Nerd Font glyphs, as UTF-8 bytes because most editors cannot show them.
+        if (icons == "on") {
+            icon["host"] = "\363\260\200\265 "   # nf-md-apple
+            icon["CPU"] = "\363\260\230\232 "    # nf-md-chip
+            icon["Memory"] = "\363\260\215\233 " # nf-md-memory
+            icon["Top CPU"] = "\363\260\210\270 "    # nf-md-fire
+            icon["Top mem"] = "\363\260\204\250 " # nf-md-chart_bar
+            icon["Docker"] = "\363\260\241\250 " # nf-md-docker
+        }
+        if (color == "on") {
+            bold = "\033[1m"; dim = "\033[2m"; reset = "\033[0m"
+            badge = "\033[1;7;36m"
+            red = "\033[31m"; green = "\033[32m"; yellow = "\033[33m"; cyan = "\033[36m"; blue = "\033[34m"
+        }
+        "date +%T" | getline clock
+        show(STARTING)
+    }
+
+    function severity(percent) {
+        return percent >= CRITICAL_PERCENT ? red : percent >= WARN_PERCENT ? yellow : green
+    }
+
+    # docker_percent, when given, is the part of percent to draw as Docker.
+    function bar(percent, tint, docker_percent,    i, filled, plain_end, done, docker_part, rest) {
+        filled = int(percent * CHART_WIDTH / 100 + 0.5)
+        plain_end = filled - int(docker_percent * CHART_WIDTH / 100 + 0.5)
+        for (i = 1; i <= CHART_WIDTH; i++) {
+            if (i > filled) { rest = rest empty }
+            else if (i > plain_end) { docker_part = docker_part docker_full }
+            else { done = done full }
+        }
+        return tint done reset blue docker_part reset dim rest reset
+    }
+
+    function duration(seconds) {
+        return seconds < 60 ? seconds "s" : sprintf("%.0f min", seconds / 60)
+    }
+
+    # Draw the newest CHART_WIDTH columns, oldest first, then a dotted track for
+    # the space still to fill. The scale is always 0 to 100%, so a quiet Mac draws
+    # a low line instead of magnified noise.
+    function graph(values, tints, count, elapsed, step,    i, first, level, drawn, track) {
+        first = count > CHART_WIDTH ? count - CHART_WIDTH + 1 : 1
+        for (i = first; i <= count; i++) {
+            level = int(values[i] * LEVEL_COUNT / 100 + 0.5)
+            if (level < 1) { level = 1 }
+            if (level > LEVEL_COUNT) { level = LEVEL_COUNT }
+            drawn = drawn tints[i] levels[level]
+        }
+        for (i = count - first + 2; i <= CHART_WIDTH; i++) { track = track "·" }
+        return drawn reset dim track "  last " duration(elapsed - (first - 1) * step) \
+            ", " duration(step) " steps" reset
+    }
+
+    # Memory moves slowly, so each column averages about a minute of refreshes and
+    # takes the color of the worst pressure seen in it.
+    function record_memory(percent, tint) {
+        if ((refresh_count - 1) % refreshes_per_column == 0) {
+            mem_columns++
+            column_sum = column_size = column_worst = 0
+        }
+        column_sum += percent
+        column_size++
+        mem_history[mem_columns] = column_sum / column_size
+        if (pressure_level >= column_worst) {
+            column_worst = pressure_level
+            mem_tints[mem_columns] = tint
+        }
+    }
+
+    function emit(line) { lines[++line_count] = line }
+    function heading(title, note) { emit(""); emit(bold cyan icon[title] title reset "  " dim note reset) }
+
+    function size(bytes) {
+        return bytes >= GB ? sprintf("%.1f GB", bytes / GB) : sprintf("%.0f MB", bytes / unit["M"])
+    }
+
+    # Fill picked[1..LIST_SIZE] with the rows that have the largest values.
+    function pick_largest(values, picked,    i, slot, best, taken) {
+        for (slot = 1; slot <= LIST_SIZE && slot <= row_count; slot++) {
+            best = 0
+            for (i = 1; i <= row_count; i++) {
+                if (!(i in taken) && (!best || values[i] > values[best])) { best = i }
+            }
+            taken[best] = 1
+            picked[slot] = best
+        }
+        return slot - 1
+    }
+
+    # top cuts names at 16 characters, so ask ps for the full ones.
+    function load_names(    i, list, command, line, id) {
+        split("", names)
+        for (i = 1; i <= cpu_rows; i++) { list = list "," pid[by_cpu[i]] }
+        for (i = 1; i <= mem_rows; i++) { list = list "," pid[by_mem[i]] }
+        command = "ps -c -o pid=,comm= -p " substr(list, 2) " 2>/dev/null"
+        while ((command | getline line) > 0) {
+            sub(/^ +/, "", line)
+            id = line; sub(/ .*/, "", id)
+            sub(/^[0-9]+ +/, "", line); sub(/ +$/, "", line)
+            names[id] = line
+        }
+        close(command)
+    }
+
+    # The heading doubles as the column names. Its title is as wide as the first
+    # column, and without an icon it needs padding to end in the same place.
+    function process_heading(title, other) {
+        heading(title, sprintf("%s%7s   %-5s  %s", (icons == "on") ? " " : "   ", other, "PID", "Process"))
+    }
+
+    # The name goes last, so its length cannot push another column out of line.
+    function process_line(row, main, other) {
+        return sprintf("  %7s   %s%7s   %-5d%s  %s", main, dim, other, pid[row], reset,
+            (pid[row] in names) ? names[pid[row]] : command_name[row])
+    }
+
+    function load_system(    command, line, field) {
+        command = "vm_stat; sysctl vm.swapusage vm.loadavg kern.memorystatus_vm_pressure_level; uptime"
+        while ((command | getline line) > 0) {
+            split(line, field, " +")
+            if (line ~ /^Anonymous pages:/) { anonymous = field[3] }
+            else if (line ~ /^Pages purgeable:/) { purgeable = field[3] }
+            else if (line ~ /^Pages wired down:/) { wired = field[4] * page }
+            else if (line ~ /^Pages occupied by compressor:/) { compressed = field[5] * page }
+            else if (line ~ /^vm.swapusage:/) { swap = field[7] * unit["M"] }
+            else if (line ~ /^vm.loadavg:/) { load = field[3] "  " field[4] "  " field[5] }
+            else if (line ~ /^kern.memorystatus/) { pressure_level = field[2] }
+            else if (line ~ / up /) {
+                sub(/^.* up +/, "", line); sub(/, +[0-9]+ users?.*/, "", line)
+                uptime = line
+            }
+        }
+        close(command)
+        app = (anonymous - purgeable) * page
+        used = app + wired + compressed
+    }
+
+    # Read every time, so a resized window is picked up.
+    function terminal_rows(    command, dimensions) {
+        command = "stty size </dev/tty 2>/dev/null"
+        command | getline dimensions
+        close(command)
+        return dimensions + 0
+    }
+
+    function draw(stage,    i, height) {
+        if (screen == "redraw") {
+            height = terminal_rows()
+            if (height < 1 || height > line_count) { height = line_count }
+            printf "\033[H"
+            for (i = 1; i <= height; i++) { printf "%s\033[K%s", lines[i], (i < height ? "\n" : "") }
+            printf "\033[J"
+            fflush()
+            return
+        }
+        # A frame taller than the window cannot be redrawn in place, so wait for the final one.
+        if (stage < FINAL && terminal_rows() <= line_count) { return }
+        if (drawn_lines) { printf "\033[%dA", drawn_lines }
+        # Early frames must not wrap, or the count of lines to move back up is wrong.
+        if (stage < FINAL) { printf "\033[?7l" }
+        for (i = 1; i <= line_count; i++) { print lines[i] (screen == "fill-in" ? "\033[K" : "") }
+        if (screen == "fill-in") { printf "\033[J" }
+        if (stage < FINAL) { printf "\033[?7h"; drawn_lines = line_count }
+        if (mode == "follow") { print "" }
+        fflush()
+    }
+
+    # The stages are STARTING (system figures only), PARTIAL (adds overall CPU and
+    # process memory) and FINAL (adds CPU per process).
+    function load_docker(stage,    line, field) {
+        docker_running = docker_used = 0; docker_state = "stopped"
+        while ((ENVIRON["DOCKER_READER"] | getline line) > 0) {
+            split(line, field, " ")
+            if (field[1] == "info" && field[4] > 0) {
+                docker_state = "running"
+                docker_running = field[2]; docker_stopped = field[3]; docker_limit = field[4]
+            }
+            if (field[1] == "used") { docker_used = field[2] }
+        }
+        close(ENVIRON["DOCKER_READER"])
+        docker_held = (stage > STARTING) ? held_by_docker() : 0
+    }
+
+    # Docker is one process to macOS: a virtual machine, which other apps use too.
+    # Only open files tell them apart, and lsof is slow, so check each one once.
+    function held_by_docker(    i, command, line, held) {
+        for (i = 1; i <= row_count; i++) {
+            if (command_name[i] !~ /^com\.apple\.Virtua/) { continue }
+            if (!(pid[i] in is_docker)) {
+                command = "lsof -nP -p " pid[i] " 2>/dev/null | grep -c Docker.app/"
+                line = 0
+                command | getline line
+                close(command)
+                is_docker[pid[i]] = line + 0
+            }
+            if (is_docker[pid[i]]) { held += mem[i]; docker_pid = pid[i] }
+        }
+        return held
+    }
+
+    function show_docker(stage, waiting,    percent) {
+        if (docker_state != "running") { heading("Docker", "not running"); return }
+        heading("Docker", docker_running " running, " docker_stopped " stopped")
+        percent = 100 * docker_used / docker_limit
+        emit(sprintf("  %-10s%s %3.0f%%  %scontainers use %.1f of %.1f GB%s", "Used",
+            bar(percent, severity(percent)), percent, dim, docker_used / GB, docker_limit / GB, reset))
+        emit(sprintf("  %-10s%s", "Held", (stage == STARTING) ? waiting : blue size(docker_held) reset \
+            dim "  of this Mac, " ((color == "on") ? "blue" : docker_full) " in the memory bar" reset))
+    }
+
+    function show(stage,    i, row, percent, tint, pressure, status, title, waiting) {
+        if (stage < FINAL && screen == "append") { return }
+        load_system()
+        waiting = dim "measuring..." reset
+        cpu_rows = pick_largest(cpu, by_cpu)
+        mem_rows = pick_largest(mem, by_mem)
+        if (docker != "absent") { load_docker(stage) }
+        if (stage > STARTING) { load_names() }
+        if (docker_held) { names[docker_pid] = "Docker (virtual machine)" }
+        line_count = 0
+
+        status = "up " uptime
+        if (mode == "follow") { status = status "  |  " clock "  |  every " interval "s" }
+        if (screen == "redraw") { status = status "  |  Ctrl-C quits" }
+        # A filled badge, so the title does not read as part of the shell prompt.
+        title = (color == "on") ? badge " " icon["host"] host " " reset : icon["host"] host
+        emit(title "  " dim status reset)
+
+        heading("CPU", cores " cores")
+        percent = cpu_user + cpu_system
+        if (stage == STARTING) {
+            emit(sprintf("  %-10s%s       %s", "Used", bar(0, ""), waiting))
+        } else {
+            emit(sprintf("  %-10s%s %3.0f%%  %suser %.0f%%, system %.0f%%%s", "Used",
+                bar(percent, severity(percent)), percent, dim, cpu_user, cpu_system, reset))
+        }
+        emit(sprintf("  %-10s%s  %s(1, 5, 15 min)%s", "Load", load, dim, reset))
+        # History goes last in each section: directly under the bar, a full-height
+        # column would merge with it.
+        if (screen == "redraw") {
+            if (stage == FINAL) {
+                cpu_history[++refresh_count] = percent
+                cpu_tints[refresh_count] = severity(percent)
+            }
+            emit(sprintf("  %-10s%s", "History",
+                graph(cpu_history, cpu_tints, refresh_count, refresh_count * interval, interval)))
+        }
+
+        pressure = "unknown"; tint = dim
+        if (pressure_level == 1) { pressure = "normal"; tint = green }
+        if (pressure_level == 2) { pressure = "warning"; tint = yellow }
+        if (pressure_level == 4) { pressure = "critical"; tint = red }
+        heading("Memory", sprintf("%.1f of %.0f GB", used / GB, ram / GB))
+        percent = 100 * used / ram
+        emit(sprintf("  %-10s%s %3.0f%%  %sapp %.1f, wired %.1f, compressed %.1f GB%s", "Used",
+            bar(percent, tint, 100 * docker_held / ram), percent, dim, app / GB, wired / GB, compressed / GB, reset))
+        emit(sprintf("  %-10s%s%s%s", "Pressure", tint, pressure, reset))
+        emit(sprintf("  %-10s%s", "Swap", size(swap)))
+        if (screen == "redraw") {
+            if (stage == FINAL) { record_memory(percent, tint) }
+            emit(sprintf("  %-10s%s", "History", graph(mem_history, mem_tints, mem_columns,
+                refresh_count * interval, refreshes_per_column * interval)))
+        }
+
+        process_heading("Top CPU", "Memory")
+        for (i = 1; i <= LIST_SIZE; i++) {
+            row = by_cpu[i]
+            if (stage < FINAL) { emit(i == 1 ? "  " waiting : "") }
+            else if (i <= cpu_rows) {
+                emit(process_line(row, sprintf("%.1f%%", cpu[row] / cores), size(mem[row])))
+            }
+        }
+        process_heading("Top mem", "CPU")
+        for (i = 1; i <= LIST_SIZE; i++) {
+            row = by_mem[i]
+            if (stage == STARTING) { emit(i == 1 ? "  " waiting : "") }
+            else if (i <= mem_rows) {
+                emit(process_line(row, size(mem[row]),
+                    (stage == FINAL) ? sprintf("%.1f%%", cpu[row] / cores) : "-"))
+            }
+        }
+        if (docker != "absent") { show_docker(stage, waiting) }
+        draw(stage)
+        if (stage == FINAL) { finished = 1 }
+    }
+
+    /^Processes:/ { sample_count++; expected = $2; row_count = 0; in_rows = 0; next }
+    # Samples 1 and 3 each open a run of top, so they have no CPU per process.
+    # The first is still good for a partial frame.
+    sample_count == 3 { next }
+    !in_rows && /^[0-9]+\/[0-9]+\/[0-9]+ / { clock = $2; next }
+    !in_rows && /^CPU usage:/ { cpu_user = $3 + 0; cpu_system = $5 + 0; next }
+    !in_rows && /^PID / { in_rows = 1; next }
+    in_rows && NF >= 4 {
+        row_count++
+        pid[row_count] = $1 + 0
+        cpu[row_count] = $2 + 0
+        amount = $3; gsub(/[^0-9.A-Z]/, "", amount)
+        mem[row_count] = amount * unit[substr(amount, length(amount))]
+        name = $0; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +/, "", name); sub(/ +$/, "", name)
+        command_name[row_count] = name
+        if (row_count == expected) { show(sample_count == 1 ? PARTIAL : FINAL); in_rows = 0 }
+    }
+    END { if (!finished) { exit 1 } }
+    '
+}
+
+if [ "$mode" = 'snapshot' ]; then
+    [ -t 1 ] && echo # Separate the title from the prompt line above it.
+    if [ "$screen" = 'fill-in' ]; then
+        sample | render || fail "could not read system statistics."
+    else
+        output=$(sample | render) || fail "could not read system statistics."
+        printf '%s\n' "$output"
+    fi
+    exit 0
+fi
+
+restore() {
+    trap - EXIT
+    kill -- "-$pipeline" 2>/dev/null
+    wait 2>/dev/null
+    # Leave the alternate screen, then restore line wrap and the cursor.
+    [ "$screen" = 'redraw' ] && printf '\033[?7h\033[?25h\033[?1049l'
+}
+
+# Job control gives the pipeline its own process group, so quitting stops top
+# at once instead of at its next sample.
+set -m
+if [ "$screen" = 'redraw' ]; then
+    printf '\033[?1049h\033[?25l\033[?7l'
+fi
+trap '' TSTP # Suspending would stop this script but not the pipeline.
+sample | render &
+pipeline=$(jobs -p)
+trap restore EXIT
+trap 'exit 0' INT TERM HUP
+wait

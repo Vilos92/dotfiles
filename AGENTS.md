@@ -213,7 +213,28 @@ Each stowable directory can include a `.local/bin/` directory that gets symlinke
 
 - **mini-greg-zone:** `gbackup-lacie`, `gbackup-t7`, `gllama`, `hermes` (opens the Hermes TUI in a persistent tmux session named `hermes`), `hermes-chat` (opens the Hermes TUI in the current terminal with no tmux, for a Rex pane; see below)
 - **alacritty:** `alacritty-theme`, `alacritty-theme-select`
-- **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
+- **zsh:** `compress-video-hevc`, `download-media`, `fuzzy-find`, `fuzzy-ripgrep`, `gtop`, `remux-video`, `vocal-samples`, `vocal-clips`, `stitch-clips`
+
+`gtop` shows CPU, memory, swap and the top processes on a Mac. `-f` keeps it open
+and refreshes every 3 seconds, `-i <seconds>` changes that, and `-p` prints plain
+text. Things to know before changing it:
+
+- **It uses only tools that ship with macOS**, and sets `PATH` to the system
+  folders. It therefore works over ssh and in cron, and never picks up a Homebrew
+  tool that prints a different format.
+- **Process figures come from `top`, not `ps`.** `ps` reports resident memory,
+  which leaves out compressed and swapped memory: it showed 0.8 GB for a virtual
+  machine that `top` put at 8.2 GB.
+- **In a terminal it draws in stages.** `top` needs two samples to measure CPU per
+  process, about 2 seconds, so everything else is drawn first and the gaps are
+  filled in place. Every stage must have the same number of lines, or the layout
+  jumps. Piped and `-p` output prints only the finished frame.
+- **Docker's memory is one virtual machine process.** Other apps use the same
+  process name, so `gtop` checks which one has Docker's files open. The Docker
+  section shows two different numbers: what the containers use, and what Docker has
+  taken from macOS, which is often far more. It reads Docker Desktop's API socket
+  with `curl`, and hides the section when Docker is not installed.
+- **The history graphs are not saved.** They cover only the time `-f` has been open.
 
 `hermes-chat [-p <profile>] [--resume [<id>]] [hermes flags]` starts a new chat
 by default. `--resume` with no value opens an `fzf` picker of that profile's
