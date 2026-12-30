@@ -1,4 +1,6 @@
 import {expect, test} from 'bun:test';
+import {rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 
 import {BunServices} from '@effect/platform-bun';
 import {OpenTuiTest} from '@effect/ui-opentui/testing';
@@ -103,6 +105,23 @@ test('without Docker there is no Docker tab, by click or by key', async () => {
   expect(frame).not.toContain('Docker');
   expect(frame).toContain('Top CPU');
 });
+
+test('starts the readings again after they stop', async () => {
+  const frame = await run(
+    Effect.gen(function* () {
+      const marker = `${tmpdir()}/gtop-test-${process.pid}`;
+      process.env.GTOP_TEST_MARKER = marker;
+      const app = yield* mount(`${import.meta.dir}/failing-once-fixture.sh`);
+      const stopped = yield* app.render;
+      yield* Effect.sleep('6 seconds');
+      yield* app.settle;
+      rmSync(marker, {force: true});
+      return {stopped, restarted: yield* app.render};
+    })
+  );
+  expect(frame.stopped).toContain('No readings.');
+  expect(frame.restarted).toContain('Memory  16.0 of 32 GB');
+}, 15_000);
 
 test('says so when the readings stop', async () => {
   const frame = await run(mount('/usr/bin/false').pipe(Effect.flatMap(app => app.render)));

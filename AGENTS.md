@@ -251,6 +251,9 @@ plain text, it always prints one snapshot. Things to know before changing it:
 - **Test Docker changes on greg-zone too.** It runs an older Docker than the laptops,
   and its containers have labels the laptops never see. Docker 28 leaves the
   container ID out of its stats reply, so the script takes the ID from the URL.
+- **It is meant to stay open for days.** Anything kept between refreshes needs a limit,
+  such as the graph columns and the containers that are gone. Containers can exit in
+  the middle of a reading, so treat every field of a Docker reply as optional.
 - **The history graphs are not saved.** They cover only the time the live view has been open.
 
 `hermes-chat [-p <profile>] [--resume [<id>]] [hermes flags]` starts a new chat

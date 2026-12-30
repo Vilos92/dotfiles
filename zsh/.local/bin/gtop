@@ -170,8 +170,9 @@ containers=$(ask http://docker/containers/json)
 printf "%s\n" "$containers" | jq -r ".[] | [\"name\", .Id, (.Names[0] // .Id | ltrimstr(\"/\")), .Status] | @tsv"
 printf "%s\n" "$containers" |
     jq -r ".[] | \"url = \\\"http://docker/containers/\(.Id)/stats?stream=false&one-shot=true\\\"\"" |
-    # With no containers there are no URLs, and curl complains.
-    ask -K - -w "{\"url\": \"%{url_effective}\"}" 2>/dev/null |
+    # With no containers there are no URLs, and curl complains. --fail-early makes a
+    # stuck Docker cost one timeout, not one per container.
+    ask --fail-early -K - -w "{\"url\": \"%{url_effective}\"}" 2>/dev/null |
     # Docker before 29 leaves the ID out of its reply, so take it from the URL,
     # which curl writes after each one.
     jq -nr "foreach inputs as \$next (
@@ -262,6 +263,8 @@ render() {
     function record_memory(percent, tint) {
         if ((refresh_count - 1) % refreshes_per_column == 0) {
             mem_columns++
+            delete mem_history[mem_columns - CHART_WIDTH]
+            delete mem_tints[mem_columns - CHART_WIDTH]
             column_sum = column_size = column_worst = 0
         }
         column_sum += percent
@@ -373,7 +376,7 @@ render() {
 
     # The stages are STARTING (system figures only), PARTIAL (adds overall CPU and
     # process memory) and FINAL (adds CPU per process).
-    function load_docker(stage,    line, field, id, passed) {
+    function load_docker(stage,    line, field, id, passed, listed) {
         docker_running = docker_used = container_count = 0; docker_state = "stopped"
         while ((ENVIRON["DOCKER_READER"] | getline line) > 0) {
             split(line, field, "\t")
@@ -382,13 +385,14 @@ render() {
                 docker_state = "running"
                 docker_running = field[2]; docker_stopped = field[3]; docker_limit = field[4]
             } else if (field[1] == "name") {
-                container_name[id] = field[3]; container_status[id] = field[4]
+                listed[id] = 1; container_name[id] = field[3]; container_status[id] = field[4]
             } else if (field[1] == "stats") {
                 containers[++container_count] = id
                 container_memory[id] = field[3]
                 docker_used += field[3]
                 # CPU use is the change since the last reading, so the first has none.
-                passed = (id in cpu_clock) ? (field[5] - cpu_clock[id]) / field[6] : 0
+                # A container that is exiting has no CPU count, which is field 6.
+                passed = (id in cpu_clock && field[6] > 0) ? (field[5] - cpu_clock[id]) / field[6] : 0
                 if (passed > 0) {
                     container_cpu[id] = 100 * (field[4] - cpu_time[id]) / (passed * cores)
                 }
@@ -396,6 +400,13 @@ render() {
             }
         }
         close(ENVIRON["DOCKER_READER"])
+        # Forget containers that are gone, so a long run does not collect them.
+        for (id in container_name) {
+            if (!(id in listed)) {
+                delete container_name[id]; delete container_status[id]; delete container_memory[id]
+                delete container_cpu[id]; delete cpu_time[id]; delete cpu_clock[id]
+            }
+        }
         docker_held = (stage > STARTING) ? held_by_docker() : 0
     }
 
@@ -413,6 +424,8 @@ render() {
             }
             if (is_docker[pid[i]]) { held += mem[i]; docker_pid = pid[i] }
         }
+        # A virtual machine checked while Docker was starting looks like another app.
+        if (!held && docker_state == "running") { split("", is_docker) }
         return held
     }
 
@@ -507,6 +520,8 @@ render() {
             if (stage == FINAL) {
                 cpu_history[++refresh_count] = percent
                 cpu_tints[refresh_count] = severity(percent)
+                delete cpu_history[refresh_count - CHART_WIDTH]
+                delete cpu_tints[refresh_count - CHART_WIDTH]
             }
             emit(sprintf("  %-10s%s", "History",
                 graph(cpu_history, cpu_tints, refresh_count, refresh_count * interval, interval)))

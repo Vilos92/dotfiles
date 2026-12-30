@@ -1,6 +1,6 @@
 import {OpenTui, OpenTuiCommand, OpenTuiSubscription} from '@effect/ui-opentui';
 import {RGBA, TextAttributes} from '@opentui/core';
-import {Effect, Schema, Stream} from 'effect';
+import {Effect, Schedule, Schema, Stream} from 'effect';
 import {Head, Subscription, UiSchema} from 'effect/ui';
 
 import {bar, graph, type Part, type Run, type Tone} from './chart.ts';
@@ -44,6 +44,7 @@ const SHARE_WIDTH = 16;
 /** Room for the heading `Container ▾`. */
 const NAME_HEADING_WIDTH = 11;
 const OVERVIEW_LIST_SIZE = 5;
+const FEED_RETRY_DELAY = '5 seconds';
 const GLIDE_FRAMES = 10;
 const GLIDE_FRAME_MS = 30;
 
@@ -505,7 +506,7 @@ const status = (h: H, props: Props, model: Model, sample: Sample) =>
   line(h, [
     run(`${icons.host} ${sample.host}`, 'accent'),
     run(`  up ${sample.uptime}  |  ${sample.clock}  |  every ${props.interval}s  |  q quits`, 'dim'),
-    run(model.lostFeed ? '  |  readings stopped' : '', 'critical')
+    run(model.lostFeed ? '  |  readings stopped, retrying' : '', 'critical')
   ]);
 
 export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, message: Message}).make({
@@ -529,6 +530,7 @@ export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, 
       const {model, props} = $;
       return $.evolve({
         sample,
+        lostFeed: false,
         // Glide from wherever the bars are now, even in the middle of a glide.
         from: blend(model.from, model.to, model.progress),
         to: levelsOf(sample, cores),
@@ -561,7 +563,9 @@ export const App = OpenTui.component({name: 'Gtop', props: Props, model: Model, 
       feed(script, interval).pipe(
         Stream.map(update => Message.Sampled(update)),
         Stream.catchCause(() => Stream.empty),
-        Stream.concat(Stream.make(Message.LostFeed()))
+        Stream.concat(Stream.make(Message.LostFeed())),
+        // The script should never stop by itself. If it does, start it again.
+        Stream.repeat(Schedule.spaced(FEED_RETRY_DELAY))
       )
     ),
     // Runs only while bars are moving, so an idle screen draws nothing.
