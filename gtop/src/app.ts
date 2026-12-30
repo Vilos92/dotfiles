@@ -238,7 +238,7 @@ const memorySection = (h: H, props: Props, model: Model, sample: Sample, levels:
   ];
 };
 
-const dockerSection = (h: H, model: Model, {docker, stage}: Sample, levels: Levels) => {
+const dockerSection = (h: H, model: Model, {docker, stage}: Sample, levels: Levels, heldNote: string) => {
   if (docker.state === 'absent') {
     return [];
   }
@@ -258,7 +258,7 @@ const dockerSection = (h: H, model: Model, {docker, stage}: Sample, levels: Leve
     line(h, [
       label('Held'),
       stage === 'starting' ? run('measuring...', 'dim') : run(size(docker.held), 'docker'),
-      run(stage === 'starting' ? '' : '  of this Mac, blue in the memory bar', 'dim')
+      run(stage === 'starting' ? '' : `  ${heldNote}`, 'dim')
     ])
   ];
 };
@@ -379,7 +379,7 @@ const overview = (h: H, props: Props, model: Model, sample: Sample, levels: Leve
       ...memorySection(h, props, model, sample, levels),
       ...topList(h, sample, 'cpu'),
       ...topList(h, sample, 'memory'),
-      ...dockerSection(h, model, sample, levels)
+      ...dockerSection(h, model, sample, levels, 'of this Mac, blue in the memory bar')
     );
 
 const cpuTab = (h: H, props: Props, model: Model, sample: Sample, levels: Levels) =>
@@ -457,7 +457,7 @@ const dockerTab = (h: H, _: Props, model: Model, sample: Sample, levels: Levels)
   return h.box
     .style({flexDirection: 'column', flexGrow: 1})
     .children(
-      ...dockerSection(h, model, sample, levels),
+      ...dockerSection(h, model, sample, levels, 'of this Mac'),
       ...(state === 'running'
         ? [
             sortRow(h).children(
