@@ -72,6 +72,7 @@ const milkTeaInstaller =
 
 // Quoted, because the checkout path may hold spaces.
 const ldtkInstaller = `sh '${import.meta.dir}/../scripts/install-ldtk.sh'`;
+const slimSnapInstaller = `sh '${import.meta.dir}/../scripts/install-slimsnap.sh'`;
 
 const groups: GroupDefinition[] = [
   {
@@ -341,7 +342,12 @@ const groups: GroupDefinition[] = [
       uvTool('parakeet-mlx', 'parakeet-mlx', 'Speech-to-text on Apple Silicon', 'parakeet-mlx'),
       brew('handbrake', 'HandBrake', 'Video transcoder', 'handbrake'),
       brew('keka', 'Keka', 'Archive manager', 'keka', 'cask'),
-      brew('gifox', 'Gifox', 'GIF recorder', 'gifox', 'cask')
+      brew('gifox', 'Gifox', 'GIF recorder', 'gifox', 'cask'),
+      // No update action: the vendor publishes no version to compare, and the app updates itself.
+      shell('slimsnap', 'SlimSnap', 'Screenshot app', slimSnapInstaller, {
+        kind: 'path',
+        path: '$HOME/Applications/SlimSnap.app'
+      })
     ]
   },
   {

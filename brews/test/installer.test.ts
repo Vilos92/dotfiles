@@ -21,7 +21,7 @@ test('runs the MilkTea installer in update mode', async () => {
   expect(results).toEqual([{id: 'milktea', action: 'update', exitCode: 0, stderr: ''}]);
 });
 
-test('points the LDtk installer at a script that exists', async () => {
+test.each(['ldtk', 'slimsnap'])('points the %s installer at a script that exists', async id => {
   const calls: string[][] = [];
   const runner: CommandRunner = {
     async run(argv) {
@@ -30,7 +30,7 @@ test('points the LDtk installer at a script that exists', async () => {
     }
   };
 
-  await executePlan(new Map([['ldtk', 'install']]), runner);
+  await executePlan(new Map([[id, 'install']]), runner);
 
   const scriptPath = calls[0]?.at(-1)?.match(/^sh '(.+)'$/)?.[1];
   expect(scriptPath).toBeDefined();
